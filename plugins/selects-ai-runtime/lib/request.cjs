@@ -9,6 +9,7 @@ function validateRequest(request) {
   const kind = input.source.kind === undefined ? 'video' : input.source.kind;
   if (!['video', 'image'].includes(kind)) throw new Error('Unsupported source kind');
   const range = input.sourceRange;
+  if (input.denseFaces !== undefined && (request.task !== 'faces.detect' || kind !== 'video' || typeof input.denseFaces !== 'boolean')) throw new Error('denseFaces is supported only for video face detection');
   if (request.task === 'speakers.detect' && input.sampleEverySeconds !== undefined) throw new Error('Speaker detection uses fixed 25fps sampling');
   if (request.task === 'speakers.detect' && (kind === 'image' || !isSpeakerDurationSupported(range))) throw new Error('Speaker detection requires a video window of at most 60 seconds');
   if (kind === 'image') {

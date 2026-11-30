@@ -77,6 +77,10 @@
           "maximum": 1,
           "default": 0.8
         },
+        "denseFaces": {
+          "type": "boolean",
+          "description": "Video faces.detect only. Enables tiled detection for crowded frames."
+        },
         "downsampleRatio": {
           "type": "number",
           "exclusiveMinimum": 0,
@@ -130,6 +134,11 @@
                   ]
                 },
                 {
+                  "required": [
+                    "denseFaces"
+                  ]
+                },
+                {
                   "properties": {
                     "outputMode": {
                       "const": "foreground-video"
@@ -150,5 +159,17 @@
         }
       ]
     }
-  }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": { "task": { "const": "faces.detect" } }
+      },
+      "else": {
+        "properties": {
+          "input": { "not": { "required": ["denseFaces"] } }
+        }
+      }
+    }
+  ]
 }

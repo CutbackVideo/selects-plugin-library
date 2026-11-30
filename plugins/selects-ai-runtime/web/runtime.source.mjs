@@ -38,6 +38,7 @@
 // and receives { files: { <detections|manifest>: { name, mediaType, json } }, metrics, diagnostics }.
 import yunetDecode from '../lib/yunet-decode.cjs';
 import faceSampling from '../lib/face-sampling.cjs';
+import denseFaceDetection from '../lib/dense-faces.cjs';
 import runtimeAssets from '../lib/runtime-assets.cjs';
 import speakerWindow from '../lib/speaker-window.cjs';
 import speakerTime from '../lib/speaker-time.cjs';
@@ -48,6 +49,7 @@ import constantFrameRateClock from '../lib/constant-frame-rate.cjs';
 
 const { YUNET_INPUT_SIZE, rgbToLetterboxBlob, decodeYuNet, mapFaceToDisplay } = yunetDecode;
 const { faceParameters, sampleSelector } = faceSampling;
+const { detectDenseFaces } = denseFaceDetection;
 const { speakerWindows, speakerAnalysisSize, scoreSpeakerWindow, newSpeakerState, speakersOutput } = speakerWindow;
 const { padRvmModelBytes, TRANSFORM_VERSION, GRAPH_OPTIMIZATION_LEVEL } = rvmConvPadding;
 const { RVM_INPUTS, rvmSessionOptions, validateGpuFirstResult, dispatchShape } = webgpuRvmSession;
@@ -218,24 +220,29 @@ async function runFaces(context) {
       if (frame.index !== expected || frame.sourceTimeSeconds !== frameTimes[expected]) {
         throw new Error('Source frames must arrive in the requested order');
       }
-      preprocessing = rgbToLetterboxBlob(frame.rgb, width, height, tensorData);
-      tensorData = preprocessing.data;
-      const inputTensor = new ort.Tensor('float32', tensorData, [1, 3, YUNET_INPUT_SIZE, YUNET_INPUT_SIZE]);
-      let outputs;
-      let detected;
-      const inferenceStarted = now();
-      try {
-        outputs = await session.run({ [session.inputNames[0]]: inputTensor });
-        inferenceMilliseconds += now() - inferenceStarted;
-        throwIfAborted(signal);
-        detected = decodeYuNet(Object.fromEntries(Object.entries(outputs).map(([name, tensor]) => [name, tensor.data])),
-          YUNET_INPUT_SIZE, YUNET_INPUT_SIZE, { score: parameters.scoreThreshold });
-      } finally {
-        inputTensor.dispose?.();
-        if (outputs) for (const tensor of Object.values(outputs)) tensor.dispose?.();
-      }
-      const faces = detected.map((face) => mapFaceToDisplay(face, preprocessing, width, height)).filter(Boolean);
-      discardedPaddingFaces += detected.length - faces.length;
+      const detect = async (rgb, width, height) => {
+        const tilePreprocessing = rgbToLetterboxBlob(rgb, width, height, tensorData);
+        preprocessing ??= tilePreprocessing;
+        tensorData = tilePreprocessing.data;
+        const inputTensor = new ort.Tensor('float32', tensorData, [1, 3, YUNET_INPUT_SIZE, YUNET_INPUT_SIZE]);
+        let outputs;
+        let detected;
+        const inferenceStarted = now();
+        try {
+          outputs = await session.run({ [session.inputNames[0]]: inputTensor });
+          inferenceMilliseconds += now() - inferenceStarted;
+          throwIfAborted(signal);
+          detected = decodeYuNet(Object.fromEntries(Object.entries(outputs).map(([name, tensor]) => [name, tensor.data])),
+            YUNET_INPUT_SIZE, YUNET_INPUT_SIZE, { score: parameters.scoreThreshold });
+        } finally {
+          inputTensor.dispose?.();
+          if (outputs) for (const tensor of Object.values(outputs)) tensor.dispose?.();
+        }
+        const faces = detected.map((face) => mapFaceToDisplay(face, tilePreprocessing, width, height)).filter(Boolean);
+        discardedPaddingFaces += detected.length - faces.length;
+        return faces;
+      };
+      const faces = parameters.denseFaces ? await detectDenseFaces(frame.rgb, width, height, detect) : await detect(frame.rgb, width, height);
       samples.push({ index: frame.index, sourceTimeSeconds: frame.sourceTimeSeconds, faces });
       await emitProgress({ step: 'faces.detect', completed: samples.length, total });
     }

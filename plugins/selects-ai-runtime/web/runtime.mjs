@@ -154,8 +154,10 @@ function faceParameters(request) {
   const range = input?.sourceRange;
   const sampleEverySeconds = input?.sampleEverySeconds ?? 0.5;
   const scoreThreshold = input?.scoreThreshold ?? 0.8;
+  const denseFaces = input?.denseFaces;
+  if (denseFaces !== undefined && typeof denseFaces !== 'boolean') throw new Error('denseFaces must be a boolean');
   if (input?.source?.kind === 'image') {
-    if (range !== undefined || input.sampleEverySeconds !== undefined) throw new Error('Image input cannot have sourceRange or video sampling options');
+    if (range !== undefined || input.sampleEverySeconds !== undefined || denseFaces !== undefined) throw new Error('Image input cannot have sourceRange or video sampling options');
     if (!Number.isFinite(scoreThreshold) || scoreThreshold < 0 || scoreThreshold > 1) throw new Error('scoreThreshold must be in [0, 1]');
     return { scoreThreshold };
   }
@@ -165,7 +167,7 @@ function faceParameters(request) {
   }
   if (!Number.isFinite(sampleEverySeconds) || sampleEverySeconds <= 0) throw new Error('sampleEverySeconds must be positive');
   if (!Number.isFinite(scoreThreshold) || scoreThreshold < 0 || scoreThreshold > 1) throw new Error('scoreThreshold must be in [0, 1]');
-  return { sourceRange: { startSeconds: range.startSeconds, endSeconds: range.endSeconds }, sampleEverySeconds, scoreThreshold };
+  return { sourceRange: { startSeconds: range.startSeconds, endSeconds: range.endSeconds }, sampleEverySeconds, scoreThreshold, ...(denseFaces === true ? { denseFaces } : {}) };
 }
 
 // Use actual source PTS, choosing the first available frame at/after each sample
@@ -184,6 +186,67 @@ function sampleSelector(parameters) {
 }
 
 module.exports = { faceParameters, sampleSelector };
+  },
+  // --- lib/dense-faces.cjs (embedded verbatim) ---
+  "lib/dense-faces.cjs": function (module, exports, require) {
+'use strict';
+
+function denseTiles(width, height, faces) {
+  if (Math.max(width, height) < 1280 || faces.length < 8) return [];
+  const small = faces.filter(({ box }) =>
+    Math.max(box.xmax - box.xmin, box.ymax - box.ymin) <= Math.max(width, height) / 18);
+  if (small.length < 6) return [];
+  const w = Math.ceil(width * .56);
+  const h = Math.ceil(height * .56);
+  const right = width - w;
+  const bottom = height - h;
+  return [[0, 0], [right, 0], [0, bottom], [right, bottom],
+    [Math.floor(right / 2), Math.floor(bottom / 2)]].map(([x, y]) => ({ x, y, w, h }));
+}
+
+function duplicates(a, b) {
+  const w = Math.max(0, Math.min(a.xmax, b.xmax) - Math.max(a.xmin, b.xmin));
+  const h = Math.max(0, Math.min(a.ymax, b.ymax) - Math.max(a.ymin, b.ymin));
+  const area = box => (box.xmax - box.xmin) * (box.ymax - box.ymin);
+  return w * h >= .55 * Math.min(area(a), area(b));
+}
+
+async function detectDenseFaces(rgb, width, height, detect) {
+  const full = await detect(rgb, width, height);
+  const tiles = denseTiles(width, height, full);
+  if (!tiles.length) return full;
+
+  const { w, h } = tiles[0];
+  const patch = new Uint8Array(w * h * 3);
+  const supplemental = [];
+  for (const { x, y } of tiles) {
+    for (let row = 0; row < h; row++) {
+      const start = ((y + row) * width + x) * 3;
+      patch.set(rgb.subarray(start, start + w * 3), row * w * 3);
+    }
+    for (const { box, landmarks, score } of await detect(patch, w, h)) {
+      // Artificial crop boundaries can truncate a face. The overlapping tiles
+      // give these candidates another view with their full surroundings.
+      if ((x && box.xmin < 2) || (y && box.ymin < 2) ||
+          (x + w < width && box.xmax > w - 2) ||
+          (y + h < height && box.ymax > h - 2)) continue;
+      supplemental.push({
+        box: { xmin: box.xmin + x, ymin: box.ymin + y, xmax: box.xmax + x, ymax: box.ymax + y },
+        landmarks: landmarks.map(point => ({ x: point.x + x, y: point.y + y })),
+        score,
+        coverageOnly: true,
+      });
+    }
+  }
+  const accepted = [...full];
+  supplemental.sort((a, b) => b.score - a.score);
+  for (const face of supplemental) {
+    if (!accepted.some(current => duplicates(current.box, face.box))) accepted.push(face);
+  }
+  return accepted;
+}
+
+module.exports = { detectDenseFaces, denseTiles };
   },
   // --- lib/runtime-assets.cjs (embedded verbatim) ---
   "lib/runtime-assets.cjs": function (module, exports, require) {
@@ -969,6 +1032,7 @@ function requireShared(id) {
 // and receives { files: { <detections|manifest>: { name, mediaType, json } }, metrics, diagnostics }.
 const yunetDecode = requireShared("lib/yunet-decode.cjs");
 const faceSampling = requireShared("lib/face-sampling.cjs");
+const denseFaceDetection = requireShared("lib/dense-faces.cjs");
 const runtimeAssets = requireShared("lib/runtime-assets.cjs");
 const speakerWindow = requireShared("lib/speaker-window.cjs");
 const speakerTime = requireShared("lib/speaker-time.cjs");
@@ -979,6 +1043,7 @@ const constantFrameRateClock = requireShared("lib/constant-frame-rate.cjs");
 
 const { YUNET_INPUT_SIZE, rgbToLetterboxBlob, decodeYuNet, mapFaceToDisplay } = yunetDecode;
 const { faceParameters, sampleSelector } = faceSampling;
+const { detectDenseFaces } = denseFaceDetection;
 const { speakerWindows, speakerAnalysisSize, scoreSpeakerWindow, newSpeakerState, speakersOutput } = speakerWindow;
 const { padRvmModelBytes, TRANSFORM_VERSION, GRAPH_OPTIMIZATION_LEVEL } = rvmConvPadding;
 const { RVM_INPUTS, rvmSessionOptions, validateGpuFirstResult, dispatchShape } = webgpuRvmSession;
@@ -1149,24 +1214,29 @@ async function runFaces(context) {
       if (frame.index !== expected || frame.sourceTimeSeconds !== frameTimes[expected]) {
         throw new Error('Source frames must arrive in the requested order');
       }
-      preprocessing = rgbToLetterboxBlob(frame.rgb, width, height, tensorData);
-      tensorData = preprocessing.data;
-      const inputTensor = new ort.Tensor('float32', tensorData, [1, 3, YUNET_INPUT_SIZE, YUNET_INPUT_SIZE]);
-      let outputs;
-      let detected;
-      const inferenceStarted = now();
-      try {
-        outputs = await session.run({ [session.inputNames[0]]: inputTensor });
-        inferenceMilliseconds += now() - inferenceStarted;
-        throwIfAborted(signal);
-        detected = decodeYuNet(Object.fromEntries(Object.entries(outputs).map(([name, tensor]) => [name, tensor.data])),
-          YUNET_INPUT_SIZE, YUNET_INPUT_SIZE, { score: parameters.scoreThreshold });
-      } finally {
-        inputTensor.dispose?.();
-        if (outputs) for (const tensor of Object.values(outputs)) tensor.dispose?.();
-      }
-      const faces = detected.map((face) => mapFaceToDisplay(face, preprocessing, width, height)).filter(Boolean);
-      discardedPaddingFaces += detected.length - faces.length;
+      const detect = async (rgb, width, height) => {
+        const tilePreprocessing = rgbToLetterboxBlob(rgb, width, height, tensorData);
+        preprocessing ??= tilePreprocessing;
+        tensorData = tilePreprocessing.data;
+        const inputTensor = new ort.Tensor('float32', tensorData, [1, 3, YUNET_INPUT_SIZE, YUNET_INPUT_SIZE]);
+        let outputs;
+        let detected;
+        const inferenceStarted = now();
+        try {
+          outputs = await session.run({ [session.inputNames[0]]: inputTensor });
+          inferenceMilliseconds += now() - inferenceStarted;
+          throwIfAborted(signal);
+          detected = decodeYuNet(Object.fromEntries(Object.entries(outputs).map(([name, tensor]) => [name, tensor.data])),
+            YUNET_INPUT_SIZE, YUNET_INPUT_SIZE, { score: parameters.scoreThreshold });
+        } finally {
+          inputTensor.dispose?.();
+          if (outputs) for (const tensor of Object.values(outputs)) tensor.dispose?.();
+        }
+        const faces = detected.map((face) => mapFaceToDisplay(face, tilePreprocessing, width, height)).filter(Boolean);
+        discardedPaddingFaces += detected.length - faces.length;
+        return faces;
+      };
+      const faces = parameters.denseFaces ? await detectDenseFaces(frame.rgb, width, height, detect) : await detect(frame.rgb, width, height);
       samples.push({ index: frame.index, sourceTimeSeconds: frame.sourceTimeSeconds, faces });
       await emitProgress({ step: 'faces.detect', completed: samples.length, total });
     }
