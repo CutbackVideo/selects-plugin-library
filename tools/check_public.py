@@ -28,8 +28,12 @@ def inspect(name, data):
     # Exact Object Tracker workers. Changing the build requires a new binary review.
     workers = {'plugins/selects-ai-runtime/native/bin/face_coverage': '48756055b58257f8ff9adf4f9fb20202377bdc8342d0b702f14b4b045180e6db', 'plugins/selects-ai-runtime/native/bin/selects-csrt': '738dc6c179381cda7a8fc9551fdd2a3c7cbc0959faa099467f76cb76caeda380', 'plugins/selects-ai-runtime/native/bin/selects-csrt.exe': 'b69605d841b2af23a1330b4e36d4efa92372cdb7fd246adfe8d4895eaed6e801'}
     workers['plugins/selects-ai-runtime/web/csrt.wasm'] = 'd4c19b6d526db9fc844c0672486f8a8fff4d0092a348b8d4de42145c21511545'
+    workers['plugins/selects-ai-runtime/native/bin/selects-nanotrack'] = '9b4bd83d97150b403c9f54443c5e9330e2637555ec68989833e008783bc8b761'
+    workers['plugins/selects-ai-runtime/native/bin/selects-nanotrack.exe'] = '738a2a906d9f5538be208a963709e3867b1c78334ee96aa47928fb33d19f5750'
+    workers['plugins/selects-ai-runtime/models/nanotrack_backbone_sim.onnx'] = '530bdd0cd00f19afab79a863e71ba71e3312395a5dc9151af675082bdaaa2fc4'
+    workers['plugins/selects-ai-runtime/models/nanotrack_head_sim.onnx'] = '0d8c0637be849f092cc7236cae02e55c8b9455ebe37ba50601d6115db4247cd9'
     if name in workers:
-        return [] if hashlib.sha256(data).hexdigest() == workers[name] else ['Unrecognized Object Tracker executable']
+        return [] if hashlib.sha256(data).hexdigest() == workers[name] else ['Unrecognized Object Tracker asset']
     # Reviewed, MIT-licensed Light-ASD export; provenance is in THIRD_PARTY.md.
     # Permit only these exact shipped bytes, not arbitrary generated models.
     if name == 'plugins/selects-ai-runtime/models/light-asd-ava.onnx':

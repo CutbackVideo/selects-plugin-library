@@ -11,7 +11,7 @@ function exited(child) {
   return new Promise((resolve, reject) => {
     child.once("error", reject);
     child.once("close", (code) =>
-      code === 0 ? resolve() : reject(Error("CSRT process exited: " + code)),
+      code === 0 ? resolve() : reject(Error("Tracking process exited: " + code)),
     );
   });
 }
@@ -117,7 +117,7 @@ async function track(ffmpeg, worker, r, signal, progress, cachedFrames) {
     frameCount = r.frameCount,
     reverse = r.reverse,
   ) {
-    // Reverse bounded decoded windows while keeping one CSRT trajectory alive.
+    // Reverse bounded decoded windows while keeping one trajectory alive.
     const limit = reverse
       ? Math.max(
           1,
@@ -135,9 +135,13 @@ async function track(ffmpeg, worker, r, signal, progress, cachedFrames) {
     }
   }
   const tracker = spawn(
-    worker,
+    path.join(
+      __dirname, "../native/bin",
+      worker + (process.platform === "win32" ? ".exe" : ""),
+    ),
     [width, height, x, y, w, h, r.frameCount].map(String),
     {
+      cwd: path.join(__dirname, "../models"),
       stdio: ["pipe", "pipe", "ignore"],
       windowsHide: true,
       signal,
@@ -151,7 +155,7 @@ async function track(ffmpeg, worker, r, signal, progress, cachedFrames) {
   async function readBoxes() {
     for await (const line of createInterface({ input: tracker.stdout })) {
       const i = offsets.length / 4;
-      if (i >= r.frameCount) throw Error("Unexpected CSRT frame");
+      if (i >= r.frameCount) throw Error("Unexpected tracking frame");
       if (line === "-") uncertain.push(i);
       else {
         if (line.startsWith("? ")) {
@@ -160,7 +164,7 @@ async function track(ffmpeg, worker, r, signal, progress, cachedFrames) {
         }
         const box = line.replace(/^\? /, "").split(" ").map(Number);
         if (box.length !== 4 || !box.every(Number.isSafeInteger))
-          throw Error("Invalid CSRT box");
+          throw Error("Invalid tracking box");
         previous = [
           (box[0] - x) / width,
           (box[1] - y) / height,
@@ -186,7 +190,7 @@ async function track(ffmpeg, worker, r, signal, progress, cachedFrames) {
       readBoxes(),
     ]);
     if (offsets.length !== r.frameCount * 4)
-      throw Error("Incomplete CSRT output");
+      throw Error("Incomplete tracking output");
     return {
       offsets,
       uncertain,
@@ -198,12 +202,7 @@ async function track(ffmpeg, worker, r, signal, progress, cachedFrames) {
   }
 }
 
-async function trackRegion(input, ffmpeg, signal, progress, cachedFrames) {
-  const worker = path.join(
-    __dirname,
-    "../native/bin",
-    process.platform === "win32" ? "selects-csrt.exe" : "selects-csrt",
-  );
+function runWorker(worker, input, ffmpeg, signal, progress, cachedFrames) {
   return track(
     ffmpeg,
     worker,
@@ -217,4 +216,6 @@ async function trackRegion(input, ffmpeg, signal, progress, cachedFrames) {
     cachedFrames,
   );
 }
-module.exports = { trackRegion };
+const trackRegion = runWorker.bind(null, "selects-nanotrack");
+const trackFaceRegion = runWorker.bind(null, "selects-csrt");
+module.exports = { trackRegion, trackFaceRegion };

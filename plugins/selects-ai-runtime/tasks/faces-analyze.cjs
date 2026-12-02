@@ -10,7 +10,7 @@ const { analyzeFaces } = require("../lib/analyze-faces.cjs");
 const { portraitFrame } = require("../lib/portrait-evidence.cjs");
 const { trackingFrameCache } = require("../lib/tracking-frame-cache.cjs");
 const { trackingFrameFile } = require("../lib/tracking-frame-file.cjs");
-const { trackRegion } = require("./regions-track.cjs");
+const { trackFaceRegion } = require("./regions-track.cjs");
 const { writeJson } = require("../lib/files.cjs");
 const { deflateSync, crc32 } = require("node:zlib");
 function portraitPng(rgb) {
@@ -168,7 +168,7 @@ async function analyze(request, config, outputDir, signal, emitProgress) {
         }
       },
       track: async ({ startSeconds, ...tracking }) =>
-        trackRegion(
+        trackFaceRegion(
           { source: input.source, sourceRange: { startSeconds }, tracking },
           config.tools.ffmpeg,
           signal,

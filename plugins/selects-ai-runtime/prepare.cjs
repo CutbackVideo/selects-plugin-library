@@ -35,9 +35,13 @@ function emit(progress) { process.stdout.write(`${JSON.stringify({ type: 'progre
 async function main() {
   const task = argument('--task'), model = MODELS[task === 'faces.analyze' ? 'faces.detect' : task];
   if (task === 'regions.track' || task === 'regions.follow') {
-    const worker = process.platform === 'win32' ? 'selects-csrt.exe' : 'selects-csrt';
+    const worker = process.platform === 'win32' ? 'selects-nanotrack.exe' : 'selects-nanotrack';
     const filename = path.join(__dirname, 'native/bin', worker);
-    if (await digestFile(filename) !== require('./native/bin-sha256.json')[worker]) throw new Error('Invalid CSRT worker');
+    if (await digestFile(filename) !== require('./native/bin-sha256.json')[worker]) throw new Error('Invalid NanoTrack worker');
+    const hashes = require('./native/bin-sha256.json');
+    for (const model of ['nanotrack_backbone_sim.onnx', 'nanotrack_head_sim.onnx']) {
+      if (await digestFile(path.join(__dirname, 'models', model)) !== hashes[model]) throw new Error('Invalid NanoTrack model: ' + model);
+    }
     if (process.platform !== 'win32') await fs.chmod(filename, 0o755);
     await writeJson(path.resolve(argument('--output')), { tools: { ffmpeg: await resolveRuntimeTool(argument('--ffmpeg')) } });
     return;

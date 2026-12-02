@@ -1,6 +1,6 @@
 # Third-party provenance
 
-This source package includes a derived Light-ASD AVA ONNX model and its upstream MIT notice. It includes no other ONNX models, ONNX Runtime native libraries, FFmpeg executable, test media or generated alpha files. The registered preparation entrypoint downloads exact upstream packages and original model files using the URLs and integrity values in `lib/runtime-assets.cjs` and `lib/webgpu-assets.cjs`. The earlier PoC used existing local copies. Mac WebGPU derives a channel-zero-padded RVM graph in memory from verified original bytes; its transform version and distinct SHA are recorded, and the original model is retained. Preserve upstream licenses and notices in any redistributed binary/model bundle.
+This source package includes the Light-ASD AVA and NanoTrack V2 models with their upstream notices. It includes no ONNX Runtime native libraries, FFmpeg executable, test media or generated alpha files. The registered preparation entrypoint downloads exact upstream packages and original model files using the URLs and integrity values in `lib/runtime-assets.cjs` and `lib/webgpu-assets.cjs`. The earlier PoC used existing local copies. Mac WebGPU derives a channel-zero-padded RVM graph in memory from verified original bytes; its transform version and distinct SHA are recorded, and the original model is retained. Preserve upstream licenses and notices in any redistributed binary/model bundle.
 
 | Component | Provenance / terms |
 | --- | --- |
@@ -45,3 +45,5 @@ See `experiments/active-speaker/export_onnx.py` at the repository root and
 ## Desktop Object Tracker workers
 
 The macOS arm64 and Windows x64 CSRT executables are the OpenCV 4.12.0 / opencv_contrib workers from cutback-client commit 8575456fcf89e6b36919a8199be3d2854a7e7f0c. The static OpenCV build links the tracking, video, imgproc and core components. See native/CMakeLists.txt and licenses/OpenCV-LICENSE.txt. The arm64 face_coverage executable is built from native/face_coverage.swift with swiftc -O -target arm64-apple-macos12 and uses Apple system frameworks. Exact release digests are in native/bin-sha256.json. Source snapshots are commit-scoped. Desktop face preparation verifies the platform workers before use.
+
+Desktop manual regions use OpenCV 4.12.0 TrackerNano and the original [NanoTrack V2 ONNX pair](https://github.com/HonglinChu/SiamTrackers/tree/248663fde6bf7c40190cf10ee396d5662919ecd3/NanoTrack/models/nanotrackv2). The upstream NanoTrack license is in models/LICENSE.NanoTrack.txt. The native workers are built from native/nanotrack against static OpenCV video, dnn, imgproc and core with bundled protobuf and zlib. Checksums for both weights and executables are in native/bin-sha256.json.

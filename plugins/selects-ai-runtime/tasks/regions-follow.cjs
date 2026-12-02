@@ -5,7 +5,8 @@ const { grayImage, followRegion } = require("../lib/follow-region.cjs");
 const { trackRegion } = require("./regions-track.cjs");
 async function follow(input, ffmpeg, signal) {
   const { fps, displayWidth, displayHeight } = input.follow;
-  return followRegion(input.follow, {
+  // Reference matching can seed another clip. Once seeded, emit NanoTrack boxes directly.
+  return followRegion({ ...input.follow, repair: false }, {
     signal,
     async picture(frame, w) {
       const h = Math.max(1, Math.round((w * displayHeight) / displayWidth));

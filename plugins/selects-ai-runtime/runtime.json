@@ -49,14 +49,14 @@
     },
     "regions.track": {
       "output": "schemas/track.schema.json",
-      "algorithm": "OpenCV CSRT"
+      "algorithm": "Desktop: NanoTrack V2; web: CSRT"
     },
     "faces.analyze": {
       "output": "schemas/analysis.schema.json",
       "model": "yunet-2023mar"
     },
     "regions.follow": {
-      "algorithm": "OpenCV CSRT with reference patch matching",
+      "algorithm": "Desktop: NanoTrack V2; web: CSRT. Reference patch matching for cross-clip seeds.",
       "output": "schemas/follow.schema.json"
     }
   },
