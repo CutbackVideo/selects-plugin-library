@@ -1,0 +1,111 @@
+--- a/modules/video/src/tracking/tracker_nano.cpp
++++ b/modules/video/src/tracking/tracker_nano.cpp
+@@ -14,7 +14,68 @@
+ #include "opencv2/dnn.hpp"
+ #endif
+ 
++#if defined(__aarch64__)
++#include <arm_neon.h>
++#elif defined(__SSE2__)
++#include <emmintrin.h>
++#endif
+ namespace cv {
++#if defined(__aarch64__)
++static Scalar borderMean(const Mat& image)
++{
++    CV_Assert(image.isContinuous() && image.type() == CV_8UC3);
++    const uchar* p = image.ptr<uchar>();
++    const size_t pixels = image.total();
++    size_t i = 0;
++    uint64x2_t sums[3] = {};
++    for (; i + 16 <= pixels; i += 16, p += 48) {
++        const uint8x16x3_t bgr = vld3q_u8(p);
++        for (int k=0; k<3; ++k)
++            sums[k] = vpadalq_u32(sums[k], vpaddlq_u16(vpaddlq_u8(bgr.val[k])));
++    }
++    Scalar mean;
++    for (int k=0; k<3; ++k) {
++        uint64_t sum = vaddvq_u64(sums[k]);
++        for (size_t j=i; j<pixels; ++j) sum += p[(j-i)*3+k];
++        mean[k] = double(sum) * (1.0 / double(pixels));
++    }
++    return mean;
++}
++#elif defined(__SSE2__)
++// Each SIMD lane accumulates one channel of 16 interleaved BGR pixels.
++// Integer sums are exact until converted to doubles for OpenCV's border color.
++static cv::Scalar borderMean(const cv::Mat& image)
++{
++    CV_Assert(image.isContinuous() && image.type() == CV_8UC3);
++    const unsigned char* p = image.ptr<unsigned char>();
++    size_t pixels = image.total(), i = 0;
++    const __m128i mask0 = _mm_setr_epi8(-1,0,0,-1,0,0,-1,0,0,-1,0,0,-1,0,0,-1);
++    const __m128i mask1 = _mm_slli_si128(mask0,1);
++    const __m128i mask2 = _mm_slli_si128(mask0,2);
++    const __m128i zero = _mm_setzero_si128();
++    __m128i sums[3] = {zero,zero,zero};
++    for (; i + 16 <= pixels; i += 16, p += 48) {
++        __m128i a = _mm_loadu_si128((const __m128i*)p);
++        __m128i b = _mm_loadu_si128((const __m128i*)(p+16));
++        __m128i c = _mm_loadu_si128((const __m128i*)(p+32));
++        const __m128i masks[3] = {mask0,mask1,mask2};
++        for(int k=0;k<3;++k) {
++            __m128i samples = _mm_or_si128(_mm_and_si128(a,masks[k]), _mm_or_si128(_mm_and_si128(b,masks[(k+2)%3]),_mm_and_si128(c,masks[(k+1)%3])));
++            sums[k] = _mm_add_epi64(sums[k], _mm_sad_epu8(samples,zero));
++        }
++    }
++    cv::Scalar result;
++    for(int k=0;k<3;++k) {
++        alignas(16) uint64_t parts[2]; _mm_store_si128((__m128i*)parts, sums[k]);uint64_t sum=parts[0]+parts[1];
++        for(size_t j=i;j<pixels;++j) sum+=p[3*(j-i)+k];
++        result[k] = double(sum)*(1./double(pixels));
++    }
++    return result;
++}
++#else
++static Scalar borderMean(const Mat& image) { return mean(image); }
++#endif
++
+ 
+ TrackerNano::TrackerNano()
+ {
+@@ -173,7 +234,7 @@
+ {
+     scoreSize = (instanceSize - exemplarSize) / trackState.totalStride + 8;
+     trackState = trackerConfig();
+-    image = image_.getMat().clone();
++    image = image_.getMat();
+ 
+     // convert Rect2d from left-up to center.
+     targetPos[0] = float(boundingBox_.x) + float(boundingBox_.width) * 0.5f;
+@@ -204,7 +265,7 @@
+ 
+ void TrackerNanoImpl::getSubwindow(Mat& dstCrop, Mat& srcImg, int originalSz, int resizeSz)
+ {
+-    Scalar avgChans = mean(srcImg);
++
+     Size imgSz = srcImg.size();
+     int c = (originalSz + 1) / 2;
+ 
+@@ -232,16 +293,17 @@
+     }
+     else // Crop image with padding, and the padding value is avgChans
+     {
+-        cv::Mat tmpMat;
+-        cv::copyMakeBorder(srcImg, tmpMat, top_pad, bottom_pad, left_pad, right_pad, cv::BORDER_CONSTANT, avgChans);
+-        cropImg = tmpMat(cv::Rect(context_xmin, context_ymin, context_xmax - context_xmin + 1, context_ymax - context_ymin + 1));
++        const Scalar avgChans = borderMean(srcImg);
++        const Rect wanted(context_xmin-left_pad, context_ymin-top_pad, originalSz, originalSz);
++        const Rect inside = wanted & Rect(0,0,srcImg.cols,srcImg.rows);
++        cv::copyMakeBorder(srcImg(inside), cropImg, top_pad, bottom_pad, left_pad, right_pad, cv::BORDER_CONSTANT | cv::BORDER_ISOLATED, avgChans);
+     }
+     resize(cropImg, dstCrop, Size(resizeSz, resizeSz));
+ }
+ 
+ bool TrackerNanoImpl::update(InputArray image_, Rect &boundingBoxRes)
+ {
+-    image = image_.getMat().clone();
++    image = image_.getMat();
+     int targetSzSum = (int)(targetSz[0] + targetSz[1]);
+ 
+     float wc = targetSz[0] + trackState.contextAmount * targetSzSum;
