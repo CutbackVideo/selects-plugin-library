@@ -44,7 +44,7 @@ function valid(r) {
   );
 }
 
-async function track(ffmpeg, worker, r, signal, progress, cachedFrames) {
+async function track(ffmpeg, r, signal, progress, cachedFrames) {
   if (!valid(r) || !(await stat(r.path)).isFile())
     throw Error("Invalid tracking input");
   signal.throwIfAborted();
@@ -137,7 +137,7 @@ async function track(ffmpeg, worker, r, signal, progress, cachedFrames) {
   const tracker = spawn(
     path.join(
       __dirname, "../native/bin",
-      worker + (process.platform === "win32" ? ".exe" : ""),
+      "selects-nanotrack" + (process.platform === "win32" ? ".exe" : ""),
     ),
     [width, height, x, y, w, h, r.frameCount].map(String),
     {
@@ -202,10 +202,9 @@ async function track(ffmpeg, worker, r, signal, progress, cachedFrames) {
   }
 }
 
-function runWorker(worker, input, ffmpeg, signal, progress, cachedFrames) {
+function trackRegion(input, ffmpeg, signal, progress, cachedFrames) {
   return track(
     ffmpeg,
-    worker,
     {
       ...input.tracking,
       path: input.source.path,
@@ -216,6 +215,4 @@ function runWorker(worker, input, ffmpeg, signal, progress, cachedFrames) {
     cachedFrames,
   );
 }
-const trackRegion = runWorker.bind(null, "selects-nanotrack");
-const trackFaceRegion = runWorker.bind(null, "selects-csrt");
-module.exports = { trackRegion, trackFaceRegion };
+module.exports = { trackRegion };

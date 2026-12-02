@@ -32,17 +32,21 @@ process.once('disconnect', abort);
 process.on('message', message => { if (message?.type === 'stop') abort(); });
 function emit(progress) { process.stdout.write(`${JSON.stringify({ type: 'progress', ...progress })}\n`); }
 
+async function prepareNanoTrack() {
+  const worker = process.platform === 'win32' ? 'selects-nanotrack.exe' : 'selects-nanotrack';
+  const filename = path.join(__dirname, 'native/bin', worker);
+  const hashes = require('./native/bin-sha256.json');
+  if (await digestFile(filename) !== hashes[worker]) throw new Error('Invalid NanoTrack worker');
+  for (const model of ['nanotrack_backbone_sim.onnx', 'nanotrack_head_sim.onnx']) {
+    if (await digestFile(path.join(__dirname, 'models', model)) !== hashes[model]) throw new Error('Invalid NanoTrack model: ' + model);
+  }
+  if (process.platform !== 'win32') await fs.chmod(filename, 0o755);
+}
+
 async function main() {
   const task = argument('--task'), model = MODELS[task === 'faces.analyze' ? 'faces.detect' : task];
   if (task === 'regions.track' || task === 'regions.follow') {
-    const worker = process.platform === 'win32' ? 'selects-nanotrack.exe' : 'selects-nanotrack';
-    const filename = path.join(__dirname, 'native/bin', worker);
-    if (await digestFile(filename) !== require('./native/bin-sha256.json')[worker]) throw new Error('Invalid NanoTrack worker');
-    const hashes = require('./native/bin-sha256.json');
-    for (const model of ['nanotrack_backbone_sim.onnx', 'nanotrack_head_sim.onnx']) {
-      if (await digestFile(path.join(__dirname, 'models', model)) !== hashes[model]) throw new Error('Invalid NanoTrack model: ' + model);
-    }
-    if (process.platform !== 'win32') await fs.chmod(filename, 0o755);
+    await prepareNanoTrack();
     await writeJson(path.resolve(argument('--output')), { tools: { ffmpeg: await resolveRuntimeTool(argument('--ffmpeg')) } });
     return;
   }
@@ -87,14 +91,11 @@ async function main() {
     await verifyModel(models.yunet);
   }
   controller.signal.throwIfAborted();
-  if (task === 'faces.detect' || task === 'faces.analyze') {
-    const hashes = require('./native/bin-sha256.json');
-    const workers = process.platform === 'win32' ? ['selects-csrt.exe'] : ['selects-csrt', 'face_coverage'];
-    for (const worker of workers) {
-      const filename = path.join(__dirname, 'native', 'bin', worker);
-      if (await digestFile(filename) !== hashes[worker]) throw new Error('Invalid Object Tracker worker: ' + worker);
-      if (process.platform !== 'win32') await fs.chmod(filename, 0o755);
-    }
+  if (task === 'faces.analyze') await prepareNanoTrack();
+  if ((task === 'faces.detect' || task === 'faces.analyze') && process.platform !== 'win32') {
+    const filename = path.join(__dirname, 'native/bin/face_coverage');
+    if (await digestFile(filename) !== require('./native/bin-sha256.json').face_coverage) throw new Error('Invalid Object Tracker worker: face_coverage');
+    await fs.chmod(filename, 0o755);
   }
   await writeJson(path.resolve(argument('--output')), {
     ortModule, tools, models, provider: 'cpu', intraOpNumThreads: 4, timelineCache,
