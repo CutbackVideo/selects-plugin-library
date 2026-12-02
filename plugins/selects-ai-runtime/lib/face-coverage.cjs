@@ -1,6 +1,8 @@
 "use strict";
 const { execFile } = require("node:child_process");
 const { promisify } = require("node:util");
+const { chmod } = require("node:fs/promises");
+const { digestFile } = require("./runtime-download.cjs");
 const path = require("node:path");
 const run = promisify(execFile);
 
@@ -13,6 +15,9 @@ async function addFaceCoverage(samples, input, signal) {
   const worker = path.join(__dirname, "../native/bin/face_coverage");
   let supplemental;
   try {
+    if (await digestFile(worker) !== require("../native/bin-sha256.json").face_coverage)
+      throw new Error("Invalid supplemental face coverage worker");
+    await chmod(worker, 0o755);
     const { stdout } = await run(
       worker,
       [input.source.path, String(startSeconds), String(endSeconds)],

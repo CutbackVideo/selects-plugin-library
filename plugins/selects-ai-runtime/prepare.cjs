@@ -92,11 +92,6 @@ async function main() {
   }
   controller.signal.throwIfAborted();
   if (task === 'faces.analyze') await prepareNanoTrack();
-  if ((task === 'faces.detect' || task === 'faces.analyze') && process.platform !== 'win32') {
-    const filename = path.join(__dirname, 'native/bin/face_coverage');
-    if (await digestFile(filename) !== require('./native/bin-sha256.json').face_coverage) throw new Error('Invalid Object Tracker worker: face_coverage');
-    await fs.chmod(filename, 0o755);
-  }
   await writeJson(path.resolve(argument('--output')), {
     ortModule, tools, models, provider: 'cpu', intraOpNumThreads: 4, timelineCache,
     ...(webgpu ? { webgpu } : {}),
