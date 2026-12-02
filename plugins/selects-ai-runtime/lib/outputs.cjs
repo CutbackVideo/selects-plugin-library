@@ -77,6 +77,25 @@ async function verifyOutputs(root, request, result, video) {
     require('./speaker-output.cjs').verifySpeakerOutput(document,request.input.sourceRange,video);
     return;
   }
+  if (request.task === 'objects.detect') {
+    const document = await readJson(await verifyOutputFile(root, result.files.detections));
+    verifySourceKind(document, request);
+    verifyModelMetadata(document.model, request.task, 'id');
+    if (document.contractVersion !== 1 || document.task !== request.task || document.coordinateSpace !== 'display-pixels' || document.boxFormat !== 'xyxy' || !Array.isArray(document.samples) || !document.samples.length || !Array.isArray(document.tracks)) throw new Error('Invalid object detections');
+    verifyFrameSize(document, video);
+    const validBox = box => box && ['xmin', 'ymin', 'xmax', 'ymax'].every(key => Number.isFinite(box[key])) && box.xmin >= 0 && box.ymin >= 0 && box.xmax <= video.width && box.ymax <= video.height && box.xmin < box.xmax && box.ymin < box.ymax;
+    const ids = new Set(document.tracks.map(track => track.trackId));
+    if (ids.size !== document.tracks.length) throw new Error('Object track numbers must be unique');
+    for (const track of document.tracks) if (typeof track.class !== 'string' || !(track.start <= track.end) || ![track.box, track.envelope, track.firstBox, track.lastBox].every(validBox)) throw new Error('Invalid object track');
+    let previous = -1;
+    for (const sample of document.samples) {
+      verifyTimestamp(sample, video, request.input.sourceRange);
+      if (sample.index <= previous || !Array.isArray(sample.objects)) throw new Error('Object samples must follow source order');
+      previous = sample.index;
+      for (const found of sample.objects) if (!validBox(found.box) || !Number.isFinite(found.score) || found.score < 0 || found.score > 1 || !ids.has(found.trackId)) throw new Error('Invalid object geometry');
+    }
+    return;
+  }
   if (request.task === 'person.matte') {
     const manifest = await readJson(await verifyOutputFile(root, result.files.manifest));
     verifySourceKind(manifest, request);

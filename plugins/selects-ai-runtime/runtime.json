@@ -59,6 +59,14 @@
     "regions.follow": {
       "algorithm": "Desktop: NanoTrack V2; web: CSRT. Reference patch matching for cross-clip seeds.",
       "output": "schemas/follow.schema.json"
+    },
+    "objects.detect": {
+      "model": "yolox-nano-0.1.1rc0",
+      "sha256": "c789161ed43c8269fcd4e67c67eeeb4e80c622da2eb296a20bc6007bd18a0b7d",
+      "providers": [
+        "cpu"
+      ],
+      "output": "schemas/objects.schema.json"
     }
   },
   "platforms": [

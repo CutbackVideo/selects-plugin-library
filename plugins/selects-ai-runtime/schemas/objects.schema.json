@@ -1,0 +1,235 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "objects.detect output",
+  "type": "object",
+  "required": [
+    "contractVersion",
+    "task",
+    "model",
+    "coordinateSpace",
+    "frameSize",
+    "boxFormat",
+    "trackingScope",
+    "parameters",
+    "samples",
+    "tracks"
+  ],
+  "properties": {
+    "contractVersion": {
+      "const": 1
+    },
+    "task": {
+      "const": "objects.detect"
+    },
+    "coordinateSpace": {
+      "const": "display-pixels"
+    },
+    "boxFormat": {
+      "const": "xyxy"
+    },
+    "trackingScope": {
+      "const": "request",
+      "description": "Track IDs are local to one request."
+    },
+    "samples": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "index",
+          "sourceTimeSeconds",
+          "objects"
+        ],
+        "properties": {
+          "index": {
+            "type": "integer"
+          },
+          "sourceTimeSeconds": {
+            "type": "number"
+          },
+          "objects": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "class",
+                "score",
+                "box",
+                "trackId"
+              ],
+              "properties": {
+                "class": {
+                  "type": "string",
+                  "description": "The detector's COCO name for the box; a guess."
+                },
+                "score": {
+                  "type": "number"
+                },
+                "box": {
+                  "type": "object",
+                  "required": [
+                    "xmin",
+                    "ymin",
+                    "xmax",
+                    "ymax"
+                  ],
+                  "properties": {
+                    "xmin": {
+                      "type": "number"
+                    },
+                    "ymin": {
+                      "type": "number"
+                    },
+                    "xmax": {
+                      "type": "number"
+                    },
+                    "ymax": {
+                      "type": "number"
+                    }
+                  }
+                },
+                "trackId": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "tracks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "trackId",
+          "class",
+          "start",
+          "end",
+          "t",
+          "box",
+          "envelope",
+          "firstBox",
+          "lastBox",
+          "sampleCount",
+          "score"
+        ],
+        "properties": {
+          "trackId": {
+            "type": "string"
+          },
+          "class": {
+            "type": "string"
+          },
+          "start": {
+            "type": "number"
+          },
+          "end": {
+            "type": "number"
+          },
+          "t": {
+            "type": "number"
+          },
+          "box": {
+            "type": "object",
+            "required": [
+              "xmin",
+              "ymin",
+              "xmax",
+              "ymax"
+            ],
+            "properties": {
+              "xmin": {
+                "type": "number"
+              },
+              "ymin": {
+                "type": "number"
+              },
+              "xmax": {
+                "type": "number"
+              },
+              "ymax": {
+                "type": "number"
+              }
+            }
+          },
+          "envelope": {
+            "type": "object",
+            "required": [
+              "xmin",
+              "ymin",
+              "xmax",
+              "ymax"
+            ],
+            "properties": {
+              "xmin": {
+                "type": "number"
+              },
+              "ymin": {
+                "type": "number"
+              },
+              "xmax": {
+                "type": "number"
+              },
+              "ymax": {
+                "type": "number"
+              }
+            }
+          },
+          "firstBox": {
+            "type": "object",
+            "required": [
+              "xmin",
+              "ymin",
+              "xmax",
+              "ymax"
+            ],
+            "properties": {
+              "xmin": {
+                "type": "number"
+              },
+              "ymin": {
+                "type": "number"
+              },
+              "xmax": {
+                "type": "number"
+              },
+              "ymax": {
+                "type": "number"
+              }
+            }
+          },
+          "lastBox": {
+            "type": "object",
+            "required": [
+              "xmin",
+              "ymin",
+              "xmax",
+              "ymax"
+            ],
+            "properties": {
+              "xmin": {
+                "type": "number"
+              },
+              "ymin": {
+                "type": "number"
+              },
+              "xmax": {
+                "type": "number"
+              },
+              "ymax": {
+                "type": "number"
+              }
+            }
+          },
+          "sampleCount": {
+            "type": "integer"
+          },
+          "score": {
+            "type": "number"
+          }
+        }
+      }
+    }
+  }
+}

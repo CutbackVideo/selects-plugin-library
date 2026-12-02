@@ -75,7 +75,7 @@ async function main() {
   if (request.task !== 'person.matte' && config.provider !== 'cpu') throw new Error('Face detection supports only CPU');
   if (config.provider === 'dml' && process.platform !== 'win32') throw new Error('DirectML requires Windows');
   if (!Number.isInteger(config.intraOpNumThreads ?? 4) || (config.intraOpNumThreads ?? 4) < 1) throw new Error('Invalid inference thread limit');
-  const model = config.models?.[request.task === 'speakers.detect' ? 'lightAsd' : request.task === 'faces.detect' ? 'yunet' : 'rvm'];
+  const model = config.models?.[request.task === 'speakers.detect' ? 'lightAsd' : request.task === 'faces.detect' ? 'yunet' : request.task === 'objects.detect' ? 'yolox' : 'rvm'];
   if (model?.sha256 !== require('./runtime.json').tasks[request.task].sha256) throw new Error('Model checksum differs from the pinned task descriptor');
   await timings.measureAsync('modelChecksum', () => verifyModel(model));
   throwIfAborted(controller.signal);
@@ -94,7 +94,7 @@ async function main() {
   const probeMetrics = { cacheHits: 0, toolCalls: 0, toolMilliseconds: 0 };
   const video = await timings.measureAsync('sourceProbe', () => (isImage ? probeImage : probeVideo)(config, request, controller.signal, probeMetrics));
   const probeMs = performance.now() - probeBegan;
-  const selectFace = request.task === 'faces.detect' && !isImage ? sampleSelector(faceParameters(request)) : null;
+  const selectFace = isImage ? null : request.task === 'faces.detect' ? sampleSelector(faceParameters(request)) : request.task === 'objects.detect' ? sampleSelector(require('./tasks/objects-detect.cjs').objectParameters(request)) : null;
   const frameIndices = selectFace ? video.frameTimes.flatMap((time, index) => selectFace(time) ? [index] : []) : undefined;
   const decoderMetrics = { decoderWaitMs: 0, decodedFrames: 0 };
   const memorySampler = setInterval(() => { observedPeakRssBytes = Math.max(observedPeakRssBytes, process.memoryUsage().rss); }, 50);
@@ -106,7 +106,7 @@ async function main() {
       frames: () => (isImage ? decodeImage : decodeFrames)(config, request, video, controller.signal, emitProgress, decoderMetrics,
         { reuseFrameBuffer: request.task === 'person.matte', frameIndices }),
     };
-    const run = request.task === 'speakers.detect' ? require('./tasks/speakers-detect.cjs').runSpeakers : request.task === 'faces.detect' ? require('./tasks/faces-detect.cjs').runFaces : require('./tasks/person-matte.cjs').runMatte;
+    const run = request.task === 'speakers.detect' ? require('./tasks/speakers-detect.cjs').runSpeakers : request.task === 'objects.detect' ? require('./tasks/objects-detect.cjs').runObjects : request.task === 'faces.detect' ? require('./tasks/faces-detect.cjs').runFaces : require('./tasks/person-matte.cjs').runMatte;
     result = await timings.measureAsync('task', () => run(context));
     throwIfAborted(controller.signal);
     emitProgress({ step: 'validating-output' });
