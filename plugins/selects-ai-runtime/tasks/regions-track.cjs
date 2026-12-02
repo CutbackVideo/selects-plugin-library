@@ -1,0 +1,208 @@
+"use strict";
+const { spawn } = require("node:child_process");
+const { stat } = require("node:fs/promises");
+const path = require("node:path");
+const { createInterface } = require("node:readline");
+const { pipeline } = require("node:stream/promises");
+const REGION_TRACK_MAX_FRAMES = 1000000;
+
+const { trackingFrameSize } = require("../lib/tracking-frame-size.cjs");
+function exited(child) {
+  return new Promise((resolve, reject) => {
+    child.once("error", reject);
+    child.once("close", (code) =>
+      code === 0 ? resolve() : reject(Error("CSRT process exited: " + code)),
+    );
+  });
+}
+
+function valid(r) {
+  const { region: b } = r;
+  return (
+    typeof r.path === "string" &&
+    path.isAbsolute(r.path) &&
+    [r.displayWidth, r.displayHeight].every(
+      (n) => Number.isInteger(n) && n > 0 && n <= 65536,
+    ) &&
+    Number.isFinite(r.startSeconds) &&
+    r.startSeconds >= 0 &&
+    (r.reverse === undefined || typeof r.reverse === "boolean") &&
+    Number.isFinite(r.fps) &&
+    r.fps > 0 &&
+    r.fps <= 1000 &&
+    Number.isInteger(r.frameCount) &&
+    r.frameCount > 0 &&
+    r.frameCount <= REGION_TRACK_MAX_FRAMES &&
+    b &&
+    [b.x, b.y, b.width, b.height].every(Number.isFinite) &&
+    b.x >= 0 &&
+    b.y >= 0 &&
+    b.width > 0 &&
+    b.height > 0 &&
+    b.x + b.width <= 1.000001 &&
+    b.y + b.height <= 1.000001
+  );
+}
+
+async function track(ffmpeg, worker, r, signal, progress) {
+  if (!valid(r) || !(await stat(r.path)).isFile())
+    throw Error("Invalid tracking input");
+  signal.throwIfAborted();
+  const { width, height } = trackingFrameSize(
+    r.displayWidth,
+    r.displayHeight,
+    r.region,
+  );
+  const x = Math.min(width - 1, Math.round(r.region.x * width));
+  const y = Math.min(height - 1, Math.round(r.region.y * height));
+  const w = Math.max(
+    1,
+    Math.min(width - x, Math.round(r.region.width * width)),
+  );
+  const h = Math.max(
+    1,
+    Math.min(height - y, Math.round(r.region.height * height)),
+  );
+  // Decode a short lead-in so fractional trim points include the frame already on screen.
+  function decode(startSeconds, count) {
+    const seek = Math.max(0, Math.floor(startSeconds) - 1);
+    const filter = [
+      "setpts=PTS-" + (startSeconds - seek) + "/TB",
+      "fps=" + r.fps + ":start_time=0:round=up",
+      "scale=" + width + ":" + height + ":flags=bilinear",
+      ...(r.reverse ? ["trim=end_frame=" + count, "reverse"] : []),
+    ].join(",");
+    return spawn(
+      ffmpeg,
+      [
+        "-nostdin",
+        "-loglevel",
+        "error",
+        "-protocol_whitelist",
+        "file,pipe",
+        "-format_whitelist",
+        "mov,matroska,webm,avi,mpegts,mxf",
+        "-ss",
+        String(seek),
+        "-i",
+        r.path,
+        "-map",
+        "0:v:0",
+        "-an",
+        "-sn",
+        "-dn",
+        "-vf",
+        filter,
+        "-frames:v",
+        String(count),
+        "-pix_fmt",
+        "bgr24",
+        "-f",
+        "rawvideo",
+        "pipe:1",
+      ],
+      { stdio: ["ignore", "pipe", "ignore"], windowsHide: true, signal },
+    );
+  }
+  async function* frames() {
+    // Reverse bounded decoded windows while keeping one CSRT trajectory alive.
+    const limit = r.reverse
+      ? Math.max(
+          1,
+          Math.min(96, Math.floor((32 * 1024 * 1024) / (width * height * 3))),
+        )
+      : r.frameCount;
+    for (let remaining = r.frameCount; remaining > 0; ) {
+      const count = Math.min(limit, remaining);
+      remaining -= count;
+      const decoder = decode(
+        r.startSeconds + (r.reverse ? remaining / r.fps : 0),
+        count,
+      );
+      const done = exited(decoder);
+      void done.catch(() => {});
+      try {
+        for await (const bytes of decoder.stdout) yield bytes;
+        await done;
+      } finally {
+        decoder.kill();
+      }
+    }
+  }
+  const tracker = spawn(
+    worker,
+    [width, height, x, y, w, h, r.frameCount].map(String),
+    {
+      stdio: ["pipe", "pipe", "ignore"],
+      windowsHide: true,
+      signal,
+    },
+  );
+  const offsets = [],
+    uncertain = [],
+    review = [];
+  let previous = [0, 0, 0, 0],
+    lastObserved = -1;
+  async function readBoxes() {
+    for await (const line of createInterface({ input: tracker.stdout })) {
+      const i = offsets.length / 4;
+      if (i >= r.frameCount) throw Error("Unexpected CSRT frame");
+      if (line === "-") uncertain.push(i);
+      else {
+        if (line.startsWith("? ")) {
+          for (let j = 1 + 12 * Math.floor((i - 1) / 12); j <= i; j++)
+            review.push(j);
+        }
+        const box = line.replace(/^\? /, "").split(" ").map(Number);
+        if (box.length !== 4 || !box.every(Number.isSafeInteger))
+          throw Error("Invalid CSRT box");
+        previous = [
+          (box[0] - x) / width,
+          (box[1] - y) / height,
+          (box[2] - w) / width,
+          (box[3] - h) / height,
+        ];
+        lastObserved = i;
+      }
+      offsets.push(...previous);
+      if ((i + 1) % 8 === 0 || i + 1 === r.frameCount) progress(i + 1);
+    }
+  }
+  try {
+    await Promise.all([
+      exited(tracker),
+      pipeline(frames(), tracker.stdin, { signal }),
+      readBoxes(),
+    ]);
+    if (offsets.length !== r.frameCount * 4)
+      throw Error("Incomplete CSRT output");
+    return {
+      offsets,
+      uncertain,
+      review,
+      lost: lastObserved === r.frameCount - 1 ? [] : [lastObserved + 1],
+    };
+  } finally {
+    tracker.kill();
+  }
+}
+
+async function trackRegion(input, ffmpeg, signal, progress) {
+  const worker = path.join(
+    __dirname,
+    "../native/bin",
+    process.platform === "win32" ? "selects-csrt.exe" : "selects-csrt",
+  );
+  return track(
+    ffmpeg,
+    worker,
+    {
+      ...input.tracking,
+      path: input.source.path,
+      startSeconds: input.sourceRange.startSeconds,
+    },
+    signal,
+    progress,
+  );
+}
+module.exports = { trackRegion };

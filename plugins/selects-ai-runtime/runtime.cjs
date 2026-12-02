@@ -56,6 +56,16 @@ async function main() {
   const emitProgress = progress => emit({ type: 'progress', ...progress });
   emit({ type: 'accepted', task: request.task, pid: process.pid, parentPid: process.ppid });
   emitProgress({ step: 'preparing' });
+  if (request.task === 'regions.track') {
+    const track = await require('./tasks/regions-track.cjs').trackRegion(request.input, config.tools.ffmpeg, controller.signal,
+      completed => emitProgress({ step: request.task, completed, total: request.input.tracking.frameCount }));
+    await writeJson(path.join(outputDir, 'track.json'), track);
+    const summary = { contractVersion: 1, task: request.task, status: 'succeeded', files: { track: 'track.json' }, metrics: { frames: track.offsets.length / 4 }, diagnostics: {} };
+    await writeJson(path.join(outputDir, 'result.json'), summary);
+    await writeJson(path.join(outputDir, 'worker-state.json'), {status: 'succeeded'});
+    emit({ type: 'result', result: summary });
+    return;
+  }
   if (!['auto', 'cpu', 'dml'].includes(config.provider ?? 'cpu')) throw new Error('Unsupported PoC execution provider');
   config.provider ??= request.task === 'person.matte' ? 'auto' : 'cpu';
   if (request.task !== 'person.matte' && config.provider !== 'cpu') throw new Error('Face detection supports only CPU');

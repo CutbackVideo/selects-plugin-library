@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "selects-ai-runtime",
-  "version": "0.1.0-alpha.10",
+  "version": "0.1.0-alpha.11",
   "name": "Selects AI Runtime PoC",
   "summary": "Shared external YuNet, RVM and experimental Light-ASD runtime with verified native dependencies.",
   "status": "experimental",
@@ -127,7 +127,14 @@
     "native/bin/face_coverage",
     "native/bin/selects-csrt",
     "native/bin/selects-csrt.exe",
-    "native/bin-sha256.json"
+    "native/bin-sha256.json",
+    "lib/face-coverage.cjs",
+    "schemas/track.schema.json",
+    "tasks/regions-track.cjs",
+    "lib/web-region-track.cjs",
+    "lib/tracking-frame-size.cjs",
+    "web/csrt.mjs",
+    "web/csrt.wasm"
   ],
   "runtime": "runtime.json",
   "webRuntime": "web/runtime.mjs"

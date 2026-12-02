@@ -15,7 +15,8 @@
       "enum": [
         "faces.detect",
         "person.matte",
-        "speakers.detect"
+        "speakers.detect",
+        "regions.track"
       ]
     },
     "requestKey": {
@@ -102,6 +103,16 @@
           ],
           "default": "alpha-frames",
           "description": "person.matte only; foreground-video requires verified CFR and also writes a full-size ProRes 4444 alpha movie."
+        },
+        "tracking": {
+          "type": "object",
+          "required": [
+            "region",
+            "fps",
+            "frameCount",
+            "displayWidth",
+            "displayHeight"
+          ]
         }
       },
       "allOf": [
@@ -163,11 +174,21 @@
   "allOf": [
     {
       "if": {
-        "properties": { "task": { "const": "faces.detect" } }
+        "properties": {
+          "task": {
+            "const": "faces.detect"
+          }
+        }
       },
       "else": {
         "properties": {
-          "input": { "not": { "required": ["denseFaces"] } }
+          "input": {
+            "not": {
+              "required": [
+                "denseFaces"
+              ]
+            }
+          }
         }
       }
     }

@@ -1,5 +1,6 @@
 'use strict';
 
+const { addFaceCoverage } = require('../lib/face-coverage.cjs');
 const path = require('node:path');
 const { StageTimings } = require('../lib/stage-timings.cjs');
 const { performance } = require('node:perf_hooks');
@@ -85,6 +86,7 @@ async function runFaces(context) {
     } finally { await iterator.return?.(); }
     if (samples.length !== total) throw new Error(`Decoded ${samples.length} samples; expected ${total} from source PTS`);
     throwIfAborted(signal);
+    await addFaceCoverage(samples, request.input, signal);
     const faceCount = samples.reduce((sum, sample) => sum + sample.faces.length, 0);
     const preprocessingInfo = {
       kind: 'bilinear-top-left-zero-pad', tensorLayout: 'NCHW', channels: 'BGR', valueRange: [0, 255],

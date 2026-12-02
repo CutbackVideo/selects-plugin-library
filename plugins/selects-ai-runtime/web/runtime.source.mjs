@@ -1,3 +1,4 @@
+import regionTrack from '../lib/web-region-track.cjs';
 // Web runtime contract v1 for selects-ai-runtime: faces.detect,
 // speakers.detect and person.matte in a browser.
 //
@@ -57,7 +58,7 @@ const { encodeGrayPng } = grayPng;
 const { constantFrameRate } = constantFrameRateClock;
 
 export const contractVersion = 1;
-export const tasks = Object.freeze(['faces.detect', 'speakers.detect', 'person.matte']);
+export const tasks = Object.freeze(['faces.detect', 'speakers.detect', 'person.matte', 'regions.track']);
 
 const YUNET = runtimeAssets.MODELS['faces.detect'];
 const LIGHT_ASD = runtimeAssets.MODELS['speakers.detect'];
@@ -183,6 +184,7 @@ export async function run(context) {
   const { request } = context;
   if (request?.contractVersion !== 1) throw new Error('Unsupported web runtime request contract');
   if (!tasks.includes(request.task)) throw new Error(`The web runtime does not support ${request.task}`);
+  if (request.task === 'regions.track') return regionTrack.runRegion(context);
   if (request.task === 'person.matte') {
     if ((request.input.provider ?? 'auto') !== 'auto') throw new Error('Person matte on web supports the auto provider (WebGPU) only');
     return runMatte(context);

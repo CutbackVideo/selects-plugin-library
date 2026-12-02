@@ -34,6 +34,14 @@ function emit(progress) { process.stdout.write(`${JSON.stringify({ type: 'progre
 
 async function main() {
   const task = argument('--task'), model = MODELS[task];
+  if (task === 'regions.track') {
+    const worker = process.platform === 'win32' ? 'selects-csrt.exe' : 'selects-csrt';
+    const filename = path.join(__dirname, 'native/bin', worker);
+    if (await digestFile(filename) !== require('./native/bin-sha256.json')[worker]) throw new Error('Invalid CSRT worker');
+    if (process.platform !== 'win32') await fs.chmod(filename, 0o755);
+    await writeJson(path.resolve(argument('--output')), { tools: { ffmpeg: await resolveRuntimeTool(argument('--ffmpeg')) } });
+    return;
+  }
   if (!model) throw new Error('Unsupported runtime task');
   const cache = path.resolve(argument('--cache'));
   await fs.mkdir(cache, { recursive: true });

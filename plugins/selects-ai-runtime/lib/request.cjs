@@ -1,7 +1,7 @@
 'use strict';
 const path = require('node:path');
 const {isSpeakerDurationSupported} = require('./speaker-time.cjs');
-const TASKS = new Set(['faces.detect', 'person.matte', 'speakers.detect']);
+const TASKS = new Set(['faces.detect', 'person.matte', 'speakers.detect', 'regions.track']);
 function validateRequest(request) {
   if (!request || request.contractVersion !== 1 || !TASKS.has(request.task)) throw new Error('Unsupported AI request contract/task');
   const input = request.input;

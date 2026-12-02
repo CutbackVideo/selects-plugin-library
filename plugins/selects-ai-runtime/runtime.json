@@ -46,6 +46,10 @@
         "cpu"
       ],
       "output": "schemas/speakers.schema.json"
+    },
+    "regions.track": {
+      "output": "schemas/track.schema.json",
+      "algorithm": "OpenCV CSRT"
     }
   },
   "platforms": [
