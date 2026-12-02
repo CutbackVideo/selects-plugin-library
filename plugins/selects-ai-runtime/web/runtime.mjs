@@ -3854,7 +3854,7 @@ function referencePatch(ref, rect) {
   const centered = sample.map((v) => v - mean),
     energy = centered.reduce((a, b) => a + b * b, 0);
   if (energy < sample.length * 100) return;
-  return { sample, w, h };
+  return { sample, x, y, w, h };
 }
 function findBoxAppearance(ref, img) {
   if (!ref) return;
@@ -3863,6 +3863,24 @@ function findBoxAppearance(ref, img) {
     centered = sample.map((n) => n - mean),
     energy = centered.reduce((sum, n) => sum + n * n, 0);
   const matches = [];
+  function consider(xx, yy, sw, sh) {
+    const pixels = patch(img, xx, yy, sw, sh);
+    let sum = 0,
+      squares = 0,
+      cross = 0;
+    for (let i = 0; i < pixels.length; i++) {
+      const v = pixels[i];
+      sum += v;
+      squares += v * v;
+      cross += v * centered[i];
+    }
+    const variance = squares - (sum * sum) / pixels.length;
+    if (variance < pixels.length * 64) return;
+    const score = cross / Math.sqrt(energy * variance);
+    if (score > 0.84) matches.push({ x: xx, y: yy, w: sw, h: sh, score });
+  }
+  // The original position can fall between two grid probes, even on the same picture.
+  if (ref.x + w <= img.w && ref.y + h <= img.h) consider(ref.x, ref.y, w, h);
   for (const scale of [1, 0.8, 1.25]) {
     const sw = Math.max(5, Math.round(w * scale)),
       sh = Math.max(5, Math.round(h * scale));
@@ -3872,20 +3890,7 @@ function findBoxAppearance(ref, img) {
         xx + sw <= img.w;
         xx += Math.max(1, Math.floor(sw / 12))
       ) {
-        const pixels = patch(img, xx, yy, sw, sh);
-        let sum = 0,
-          squares = 0,
-          cross = 0;
-        for (let i = 0; i < pixels.length; i++) {
-          const v = pixels[i];
-          sum += v;
-          squares += v * v;
-          cross += v * centered[i];
-        }
-        const variance = squares - (sum * sum) / pixels.length;
-        if (variance < pixels.length * 64) continue;
-        const score = cross / Math.sqrt(energy * variance);
-        if (score > 0.84) matches.push({ x: xx, y: yy, w: sw, h: sh, score });
+        consider(xx, yy, sw, sh);
       }
   }
   matches.sort((a, b) => b.score - a.score);
