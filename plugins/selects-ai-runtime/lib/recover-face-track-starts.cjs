@@ -1,6 +1,9 @@
 "use strict";
 const { faceTargetLaneLimit } = require("./face-target-graph.cjs");
-const { trackFaceMotion } = require("./face-motion-track.cjs");
+const {
+  trackFaceMotion,
+  trackFaceMotionPair,
+} = require("./face-motion-track.cjs");
 const { faceBoxOverlap } = require("./face-appearances.cjs");
 const MAX_TRACKS = 8;
 const MAX_RECOVERY_SECONDS = 10;
@@ -55,20 +58,28 @@ async function recoverStart(
     track.first - Math.ceil(MAX_RECOVERY_SECONDS * source.fps),
   );
   const frames = track.first - start + 1;
-  const first = await trackFaceMotion(
+  const [first, second] = await trackFaceMotionPair(
     source,
-    { frame: track.first, box: track.boxes[0] },
-    start,
-    trackRegion,
-    signal,
-  );
-  if (!first) return;
-  const second = await trackFaceMotion(
-    source,
-    { frame: track.first + anchorInterval, box: track.boxes[anchorInterval] },
-    start,
-    trackRegion,
-    signal,
+    () =>
+      trackFaceMotion(
+        source,
+        { frame: track.first, box: track.boxes[0] },
+        start,
+        trackRegion,
+        signal,
+      ),
+    () =>
+      trackFaceMotion(
+        source,
+        {
+          frame: track.first + anchorInterval,
+          box: track.boxes[anchorInterval],
+        },
+        start,
+        trackRegion,
+        signal,
+      ),
+    Boolean,
   );
   if (!second) return;
   const boxes = [];

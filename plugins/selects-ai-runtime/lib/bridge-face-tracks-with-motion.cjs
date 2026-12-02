@@ -3,6 +3,7 @@ const { faceBoxOverlap } = require("./face-appearances.cjs");
 const {
   faceCenterDistance,
   trackFaceMotion,
+  trackFaceMotionPair,
 } = require("./face-motion-track.cjs");
 const MAX_GAP_SECONDS = 1.08;
 const MAX_GAP_STEPS = 64;
@@ -93,20 +94,25 @@ async function confirmFaceMotion(
   const observedCoverage = movingProfile === "observed-coverage";
   const allowReview = !!movingProfile;
   const frameCount = last - first + 1;
-  const forward = await trackFaceMotion(
+  const [forward, reverse] = await trackFaceMotionPair(
     source,
-    { frame: first, box: left },
-    last,
-    trackRegion,
-    signal,
-  );
-  if (!forward?.isComplete(allowReview)) return;
-  const reverse = await trackFaceMotion(
-    source,
-    { frame: last, box: right },
-    first,
-    trackRegion,
-    signal,
+    () =>
+      trackFaceMotion(
+        source,
+        { frame: first, box: left },
+        last,
+        trackRegion,
+        signal,
+      ),
+    () =>
+      trackFaceMotion(
+        source,
+        { frame: last, box: right },
+        first,
+        trackRegion,
+        signal,
+      ),
+    (trace) => trace?.isComplete(allowReview),
   );
   if (!reverse?.isComplete(allowReview)) return;
   let overlapTotal = 0;

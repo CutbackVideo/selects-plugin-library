@@ -3,6 +3,7 @@ const { faceTargetLaneLimit } = require("./face-target-graph.cjs");
 const {
   faceCenterDistance,
   trackFaceMotion,
+  trackFaceMotionPair,
 } = require("./face-motion-track.cjs");
 const { faceBoxOverlap } = require("./face-appearances.cjs");
 const MAX_CONTINUATION_SECONDS = 0.34;
@@ -66,20 +67,25 @@ async function followCorroboratedEdge(
     ? Math.sign(centerX(foreground) - centerX(edgeBox))
     : 0;
   const seed = faceBoxAt(appearance, anchor);
-  const older = await trackFaceMotion(
+  const [older, recent] = await trackFaceMotionPair(
     source,
-    { frame: anchor, box: seed },
-    end,
-    trackRegion,
-    signal,
-  );
-  if (!older) return;
-  const recent = await trackFaceMotion(
-    source,
-    { frame: lastObserved, box: edgeBox },
-    end,
-    trackRegion,
-    signal,
+    () =>
+      trackFaceMotion(
+        source,
+        { frame: anchor, box: seed },
+        end,
+        trackRegion,
+        signal,
+      ),
+    () =>
+      trackFaceMotion(
+        source,
+        { frame: lastObserved, box: edgeBox },
+        end,
+        trackRegion,
+        signal,
+      ),
+    Boolean,
   );
   if (!recent) return;
   const boxes = [];

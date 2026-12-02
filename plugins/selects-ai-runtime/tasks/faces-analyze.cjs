@@ -9,6 +9,7 @@ const { runFaces } = require("./faces-detect.cjs");
 const { analyzeFaces } = require("../lib/analyze-faces.cjs");
 const { portraitFrame } = require("../lib/portrait-evidence.cjs");
 const { trackingFrameCache } = require("../lib/tracking-frame-cache.cjs");
+const { trackingFrameFile } = require("../lib/tracking-frame-file.cjs");
 const { trackRegion } = require("./regions-track.cjs");
 const { writeJson } = require("../lib/files.cjs");
 const { deflateSync, crc32 } = require("node:zlib");
@@ -73,8 +74,19 @@ async function analyze(request, config, outputDir, signal, emitProgress) {
   }
 
   const scratch = await fs.mkdtemp(path.join(outputDir, "detect-"));
+  const frameFile =
+    process.platform === "win32"
+      ? trackingFrameFile(input, config.tools.ffmpeg, scratch, signal)
+      : undefined;
+  const frames = frameFile
+    ? (r, w, h, decode) =>
+        cache.frameAligned
+          ? frameFile.frames(r, w, h, decode, cache.frames)
+          : cache.frames(r, w, h, decode)
+    : cache.frames;
   try {
     return await analyzeFaces(input, {
+      parallelTracking: process.platform === "win32",
       signal,
       progress: (completed) =>
         emitProgress({ step: "faces.analyze", completed, total: frameCount }),
@@ -121,6 +133,7 @@ async function analyze(request, config, outputDir, signal, emitProgress) {
           for (const frame of frames) yield [frame, await pictureAt(frame)];
           return;
         }
+        if (frames.length) frameFile?.prepare(windows[0].video);
         const pending = frames.sort((a, b) => a - b);
         let next = 0;
         for (const { req, video } of windows) {
@@ -160,13 +173,14 @@ async function analyze(request, config, outputDir, signal, emitProgress) {
           config.tools.ffmpeg,
           signal,
           () => {},
-          cache.frames,
+          frames,
         ).catch((error) => {
           signal.throwIfAborted();
           return null;
         }),
     });
   } finally {
+    await frameFile?.finished();
     await fs.rm(scratch, { recursive: true, force: true });
   }
 }

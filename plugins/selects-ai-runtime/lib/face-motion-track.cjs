@@ -17,7 +17,10 @@ async function trackFaceMotion(source, anchor, end, trackRegion, signal) {
   signal.throwIfAborted();
   const track = await trackRegion(
     {
-      ...source,
+      path: source.path,
+      displayWidth: source.displayWidth,
+      displayHeight: source.displayHeight,
+      fps: source.fps,
       startSeconds: source.startSeconds + Math.min(frame, end) / source.fps,
       frameCount: count,
       reverse: end < frame,
@@ -55,4 +58,14 @@ async function trackFaceMotion(source, anchor, end, trackRegion, signal) {
   };
 }
 
-module.exports = { faceCenterDistance, trackFaceMotion };
+// Both seeds are measured before tracking. Their trajectories are independent,
+// but callers still require the first check to pass before accepting the pair.
+async function trackFaceMotionPair(source, first, second, accept) {
+  if (source.parallelTracking) {
+    const [a, b] = await Promise.all([first(), second()]);
+    return accept(a) ? [a, b] : [];
+  }
+  const a = await first();
+  return accept(a) ? [a, await second()] : [];
+}
+module.exports = { faceCenterDistance, trackFaceMotion, trackFaceMotionPair };

@@ -379,7 +379,10 @@ async function trackFaceMotion(source, anchor, end, trackRegion, signal) {
   signal.throwIfAborted();
   const track = await trackRegion(
     {
-      ...source,
+      path: source.path,
+      displayWidth: source.displayWidth,
+      displayHeight: source.displayHeight,
+      fps: source.fps,
       startSeconds: source.startSeconds + Math.min(frame, end) / source.fps,
       frameCount: count,
       reverse: end < frame,
@@ -417,7 +420,17 @@ async function trackFaceMotion(source, anchor, end, trackRegion, signal) {
   };
 }
 
-module.exports = { faceCenterDistance, trackFaceMotion };
+// Both seeds are measured before tracking. Their trajectories are independent,
+// but callers still require the first check to pass before accepting the pair.
+async function trackFaceMotionPair(source, first, second, accept) {
+  if (source.parallelTracking) {
+    const [a, b] = await Promise.all([first(), second()]);
+    return accept(a) ? [a, b] : [];
+  }
+  const a = await first();
+  return accept(a) ? [a, await second()] : [];
+}
+module.exports = { faceCenterDistance, trackFaceMotion, trackFaceMotionPair };
   },
   // --- lib/assign-adjacent-face-guards.cjs (embedded verbatim) ---
   "lib/assign-adjacent-face-guards.cjs": function (module, exports, require) {
@@ -553,6 +566,7 @@ const { faceBoxOverlap } = require("./face-appearances.cjs");
 const {
   faceCenterDistance,
   trackFaceMotion,
+  trackFaceMotionPair,
 } = require("./face-motion-track.cjs");
 const MAX_GAP_SECONDS = 1.08;
 const MAX_GAP_STEPS = 64;
@@ -643,20 +657,25 @@ async function confirmFaceMotion(
   const observedCoverage = movingProfile === "observed-coverage";
   const allowReview = !!movingProfile;
   const frameCount = last - first + 1;
-  const forward = await trackFaceMotion(
+  const [forward, reverse] = await trackFaceMotionPair(
     source,
-    { frame: first, box: left },
-    last,
-    trackRegion,
-    signal,
-  );
-  if (!forward?.isComplete(allowReview)) return;
-  const reverse = await trackFaceMotion(
-    source,
-    { frame: last, box: right },
-    first,
-    trackRegion,
-    signal,
+    () =>
+      trackFaceMotion(
+        source,
+        { frame: first, box: left },
+        last,
+        trackRegion,
+        signal,
+      ),
+    () =>
+      trackFaceMotion(
+        source,
+        { frame: last, box: right },
+        first,
+        trackRegion,
+        signal,
+      ),
+    (trace) => trace?.isComplete(allowReview),
   );
   if (!reverse?.isComplete(allowReview)) return;
   let overlapTotal = 0;
@@ -1220,6 +1239,7 @@ const { faceTargetLaneLimit } = require("./face-target-graph.cjs");
 const {
   faceCenterDistance,
   trackFaceMotion,
+  trackFaceMotionPair,
 } = require("./face-motion-track.cjs");
 const { faceBoxOverlap } = require("./face-appearances.cjs");
 const MAX_CONTINUATION_SECONDS = 0.34;
@@ -1283,20 +1303,25 @@ async function followCorroboratedEdge(
     ? Math.sign(centerX(foreground) - centerX(edgeBox))
     : 0;
   const seed = faceBoxAt(appearance, anchor);
-  const older = await trackFaceMotion(
+  const [older, recent] = await trackFaceMotionPair(
     source,
-    { frame: anchor, box: seed },
-    end,
-    trackRegion,
-    signal,
-  );
-  if (!older) return;
-  const recent = await trackFaceMotion(
-    source,
-    { frame: lastObserved, box: edgeBox },
-    end,
-    trackRegion,
-    signal,
+    () =>
+      trackFaceMotion(
+        source,
+        { frame: anchor, box: seed },
+        end,
+        trackRegion,
+        signal,
+      ),
+    () =>
+      trackFaceMotion(
+        source,
+        { frame: lastObserved, box: edgeBox },
+        end,
+        trackRegion,
+        signal,
+      ),
+    Boolean,
   );
   if (!recent) return;
   const boxes = [];
@@ -2106,7 +2131,10 @@ module.exports = { recoverFaceCoverageFromObservations };
   "lib/recover-face-track-starts.cjs": function (module, exports, require) {
 "use strict";
 const { faceTargetLaneLimit } = require("./face-target-graph.cjs");
-const { trackFaceMotion } = require("./face-motion-track.cjs");
+const {
+  trackFaceMotion,
+  trackFaceMotionPair,
+} = require("./face-motion-track.cjs");
 const { faceBoxOverlap } = require("./face-appearances.cjs");
 const MAX_TRACKS = 8;
 const MAX_RECOVERY_SECONDS = 10;
@@ -2161,20 +2189,28 @@ async function recoverStart(
     track.first - Math.ceil(MAX_RECOVERY_SECONDS * source.fps),
   );
   const frames = track.first - start + 1;
-  const first = await trackFaceMotion(
+  const [first, second] = await trackFaceMotionPair(
     source,
-    { frame: track.first, box: track.boxes[0] },
-    start,
-    trackRegion,
-    signal,
-  );
-  if (!first) return;
-  const second = await trackFaceMotion(
-    source,
-    { frame: track.first + anchorInterval, box: track.boxes[anchorInterval] },
-    start,
-    trackRegion,
-    signal,
+    () =>
+      trackFaceMotion(
+        source,
+        { frame: track.first, box: track.boxes[0] },
+        start,
+        trackRegion,
+        signal,
+      ),
+    () =>
+      trackFaceMotion(
+        source,
+        {
+          frame: track.first + anchorInterval,
+          box: track.boxes[anchorInterval],
+        },
+        start,
+        trackRegion,
+        signal,
+      ),
+    Boolean,
   );
   if (!second) return;
   const boxes = [];
@@ -3425,100 +3461,150 @@ async function recoverUpperBodyGaps(
   // the CSRT path. A batch limits speculative decoding, not the gap duration.
   let batches = 0;
   const last = rows.findLastIndex((row) => row.length > 0);
-  for (let left = 0; left < last - 1; left++) {
-    signal.throwIfAborted();
-    const allowance = Math.min(
-      budget,
-      2 + Math.ceil(((left + 1) * budget) / Math.max(1, last)),
-    );
-    for (const a of rows[left]) {
-      if (batches >= allowance) break;
-      if (verifiedStarts.has(a)) continue;
-      const next = matchPredictedFace(a, rows[left + 1]);
-      if (next && matchPredictedFace(next, rows[left + 2])) continue;
-      const strongStart = hasFaceEvidence(left, a, -1);
-      const previous =
-        left > 0 &&
-        times[left] > times[left - 1] &&
-        matchPredictedFace(a, rows[left - 1]);
-      const supportedStart = strongStart || (!!previous && !!next);
-      if (!supportedStart) continue;
-      let hasHole = false,
-        hasCoverage = false;
-      const forward = [a];
-      let frame = left;
-      while (frame < last) {
-        if (batches >= allowance) break;
-        ++batches;
-        let end = frame;
-        while (end < last && end - frame < 16 && times[end + 1] > times[end])
-          end++;
-        if (end === frame) break;
-        const batch = await followFace(
-          source,
-          frame,
-          forward[frame - left],
-          end,
-          track,
-          signal,
+  const allowanceAt = (frame) =>
+    Math.min(budget, 2 + Math.ceil(((frame + 1) * budget) / Math.max(1, last)));
+  function eligibleStart(frame, face) {
+    if (verifiedStarts.has(face)) return;
+    const next = matchPredictedFace(face, rows[frame + 1]);
+    if (next && matchPredictedFace(next, rows[frame + 2])) return;
+    const strongStart = hasFaceEvidence(frame, face, -1);
+    if (
+      strongStart ||
+      (next &&
+        frame > 0 &&
+        times[frame] > times[frame - 1] &&
+        matchPredictedFace(face, rows[frame - 1]))
+    )
+      return { strongStart };
+  }
+  function batchEnd(frame) {
+    let end = frame;
+    while (end < last && end - frame < 16 && times[end + 1] > times[end]) end++;
+    return end;
+  }
+  // Only precompute the CSRT trajectory. Identity, coverage and the existing
+  // check budget are evaluated in their original order.
+  const ahead = new Map(),
+    running = new Set();
+  function prepareNext(left) {
+    if (
+      !source.parallelTracking ||
+      ahead.size >= 2 ||
+      running.size >= 2 ||
+      batches >= budget
+    )
+      return;
+    for (let f = left + 1; f < last - 1 && f <= left + 16; f++) {
+      if (allowanceAt(f) <= batches) continue;
+      for (const a of rows[f]) {
+        if (ahead.has(a) || !eligibleStart(f, a)) continue;
+        const end = batchEnd(f);
+        if (end === f) continue;
+        const work = followFace(source, f, a, end, track, signal);
+        ahead.set(a, work);
+        running.add(work);
+        work.then(
+          () => running.delete(work),
+          () => running.delete(work),
         );
-        let finished = false;
-        for (let i = 1; i < batch.length; i++) {
-          const right = frame + i,
-            box = batch[i];
-          forward.push(box);
-          const b = matchPredictedFace(box, rows[right]);
-          if (b && hasHole) {
-            const leftPeople = people(left, a),
-              rightPeople = people(right, b);
-            const subjects = new Set([...leftPeople, ...rightPeople]);
-            if (subjects.size > 1) {
+        return;
+      }
+    }
+  }
+  try {
+    for (let left = 0; left < last - 1; left++) {
+      signal.throwIfAborted();
+      for (const past of rows[left - 1] ?? []) ahead.delete(past);
+      const allowance = allowanceAt(left);
+      for (const a of rows[left]) {
+        if (batches >= allowance) break;
+        const start = eligibleStart(left, a);
+        if (!start) continue;
+        const { strongStart } = start;
+        let hasHole = false,
+          hasCoverage = false;
+        const forward = [a];
+        let frame = left;
+        while (frame < last) {
+          if (batches >= allowance) break;
+          ++batches;
+          const end = batchEnd(frame);
+          if (end === frame) break;
+          prepareNext(left);
+          const prepared = frame === left ? ahead.get(a) : undefined;
+          const batch = await (prepared ??
+            followFace(
+              source,
+              frame,
+              forward[frame - left],
+              end,
+              track,
+              signal,
+            ));
+          let finished = false;
+          for (let i = 1; i < batch.length; i++) {
+            const right = frame + i,
+              box = batch[i];
+            forward.push(box);
+            const b = matchPredictedFace(box, rows[right]);
+            if (b && hasHole) {
+              const leftPeople = people(left, a),
+                rightPeople = people(right, b);
+              const subjects = new Set([...leftPeople, ...rightPeople]);
+              if (subjects.size > 1) {
+                finished = true;
+                break;
+              }
+              // CSRT also follows static scenery. For weak endpoints, only repair
+              // a partly masked path belonging to a card confirmed across appearances.
+              const knownSubject = [...subjects].some((id) =>
+                recurringPeople.has(id),
+              );
+              if (
+                strongStart ||
+                hasFaceEvidence(right, b, 1) ||
+                (hasCoverage && knownSubject)
+              ) {
+                if (batches >= allowance) {
+                  finished = true;
+                  break;
+                }
+                ++batches;
+                if (
+                  await closeGap(
+                    left,
+                    a,
+                    right,
+                    b,
+                    forward,
+                    leftPeople,
+                    rightPeople,
+                  )
+                ) {
+                  finished = true;
+                  break;
+                }
+              }
+            }
+            if (covered(right, box)) hasCoverage = true;
+            else if (!b) hasHole = true;
+            // Stop a continuous, measured run. Later gaps have their own start.
+            if (
+              b &&
+              right > left + 1 &&
+              matchPredictedFace(b, rows[right - 1])
+            ) {
               finished = true;
               break;
             }
-            // CSRT also follows static scenery. For weak endpoints, only repair
-            // a partly masked path belonging to a card confirmed across appearances.
-            const knownSubject = [...subjects].some((id) =>
-              recurringPeople.has(id),
-            );
-            if (
-              strongStart ||
-              hasFaceEvidence(right, b, 1) ||
-              (hasCoverage && knownSubject)
-            ) {
-              if (batches >= allowance) {
-                finished = true;
-                break;
-              }
-              ++batches;
-              if (
-                await closeGap(
-                  left,
-                  a,
-                  right,
-                  b,
-                  forward,
-                  leftPeople,
-                  rightPeople,
-                )
-              ) {
-                finished = true;
-                break;
-              }
-            }
           }
-          if (covered(right, box)) hasCoverage = true;
-          else if (!b) hasHole = true;
-          // Stop a continuous, measured run. Later gaps have their own start.
-          if (b && right > left + 1 && matchPredictedFace(b, rows[right - 1])) {
-            finished = true;
-            break;
-          }
+          if (finished || batch.length !== end - frame + 1) break;
+          frame = end;
         }
-        if (finished || batch.length !== end - frame + 1) break;
-        frame = end;
       }
     }
+  } finally {
+    await Promise.allSettled(running);
   }
   const tails = await continueMeasuredFaces(
     rows,
@@ -3652,6 +3738,7 @@ async function analyzeFaces(
       }
     },
     track,
+    parallelTracking = false,
     progress,
     signal,
   },
@@ -3723,6 +3810,7 @@ async function analyzeFaces(
   );
   const source = {
     startSeconds: start,
+    parallelTracking,
     fps,
     displayWidth: width,
     displayHeight: height,

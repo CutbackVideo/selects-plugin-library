@@ -23,6 +23,7 @@ async function analyzeFaces(
       }
     },
     track,
+    parallelTracking = false,
     progress,
     signal,
   },
@@ -94,6 +95,7 @@ async function analyzeFaces(
   );
   const source = {
     startSeconds: start,
+    parallelTracking,
     fps,
     displayWidth: width,
     displayHeight: height,
