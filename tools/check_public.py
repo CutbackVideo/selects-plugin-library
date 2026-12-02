@@ -25,6 +25,10 @@ def is_audio(name, data):
 
 
 def inspect(name, data):
+    # Exact Object Tracker workers. Changing the build requires a new binary review.
+    workers = {'plugins/selects-ai-runtime/native/bin/face_coverage': '48756055b58257f8ff9adf4f9fb20202377bdc8342d0b702f14b4b045180e6db', 'plugins/selects-ai-runtime/native/bin/selects-csrt': '738dc6c179381cda7a8fc9551fdd2a3c7cbc0959faa099467f76cb76caeda380', 'plugins/selects-ai-runtime/native/bin/selects-csrt.exe': 'b69605d841b2af23a1330b4e36d4efa92372cdb7fd246adfe8d4895eaed6e801'}
+    if name in workers:
+        return [] if hashlib.sha256(data).hexdigest() == workers[name] else ['Unrecognized Object Tracker executable']
     # Reviewed, MIT-licensed Light-ASD export; provenance is in THIRD_PARTY.md.
     # Permit only these exact shipped bytes, not arbitrary generated models.
     if name == 'plugins/selects-ai-runtime/models/light-asd-ava.onnx':

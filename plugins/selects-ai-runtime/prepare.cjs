@@ -6,7 +6,7 @@ process.env.ORT_DISABLE_TELEMETRY = '1';
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const { MODELS, ORT_VERSION } = require('./lib/runtime-assets.cjs');
-const { downloadAsset } = require('./lib/runtime-download.cjs');
+const { digestFile, downloadAsset } = require('./lib/runtime-download.cjs');
 const { prepareEnvironment } = require('./lib/runtime-environment.cjs');
 const { writeJson } = require('./lib/files.cjs');
 const { collectTool } = require('./lib/process.cjs');
@@ -75,6 +75,15 @@ async function main() {
     await verifyModel(models.yunet);
   }
   controller.signal.throwIfAborted();
+  if (task === 'faces.detect') {
+    const hashes = require('./native/bin-sha256.json');
+    const workers = process.platform === 'win32' ? ['selects-csrt.exe'] : ['selects-csrt', 'face_coverage'];
+    for (const worker of workers) {
+      const filename = path.join(__dirname, 'native', 'bin', worker);
+      if (await digestFile(filename) !== hashes[worker]) throw new Error('Invalid Object Tracker worker: ' + worker);
+      if (process.platform !== 'win32') await fs.chmod(filename, 0o755);
+    }
+  }
   await writeJson(path.resolve(argument('--output')), {
     ortModule, tools, models, provider: 'cpu', intraOpNumThreads: 4, timelineCache,
     ...(webgpu ? { webgpu } : {}),

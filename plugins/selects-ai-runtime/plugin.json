@@ -126,7 +126,8 @@
     "licenses/OpenCV-LICENSE.txt",
     "native/bin/face_coverage",
     "native/bin/selects-csrt",
-    "native/bin/selects-csrt.exe"
+    "native/bin/selects-csrt.exe",
+    "native/bin-sha256.json"
   ],
   "runtime": "runtime.json",
   "webRuntime": "web/runtime.mjs"

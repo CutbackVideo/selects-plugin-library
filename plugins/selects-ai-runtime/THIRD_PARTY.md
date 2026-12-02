@@ -41,3 +41,7 @@ The export includes the audiovisual classifier head and replaces the audio
 4D-input MaxPool3d operation with its equivalent MaxPool2d for ONNX export.
 See `experiments/active-speaker/export_onnx.py` at the repository root and
 `models/LICENSE.Light-ASD.txt` for the retained upstream MIT license.
+
+## Desktop Object Tracker workers
+
+The macOS arm64 and Windows x64 CSRT executables are the OpenCV 4.12.0 / opencv_contrib workers from cutback-client commit 8575456fcf89e6b36919a8199be3d2854a7e7f0c. The static OpenCV build links the tracking, video, imgproc and core components. See native/CMakeLists.txt and licenses/OpenCV-LICENSE.txt. The arm64 face_coverage executable is built from native/face_coverage.swift with swiftc -O -target arm64-apple-macos12 and uses Apple system frameworks. Exact release digests are in native/bin-sha256.json. Source snapshots are commit-scoped. Desktop face preparation verifies the platform workers before use.
