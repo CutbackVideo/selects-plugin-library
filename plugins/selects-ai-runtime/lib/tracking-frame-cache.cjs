@@ -104,6 +104,12 @@ function trackingFrameCache(input, signal) {
     }
     return read();
   }
-  return { observe, frames };
+  return {
+    observe,
+    frames,
+    get frameAligned() {
+      return verified >= frameCount;
+    },
+  };
 }
 module.exports = { trackingFrameCache };

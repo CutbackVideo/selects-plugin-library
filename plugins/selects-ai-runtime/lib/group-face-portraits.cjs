@@ -5,7 +5,7 @@ function similarity(a, b) {
   return a.reduce((sum, v, i) => sum + v * b[i], 0);
 }
 async function collectPortraitEvidence(
-  pictureAt,
+  readPictures,
   tracks,
   samples,
   width,
@@ -40,11 +40,10 @@ async function collectPortraitEvidence(
   });
   // A crowded frame may be the source of many cards. Decode it once and keep
   // the per-track sample priority when choosing portraits and grouping faces.
-  for (const [frame, pending] of requests) {
+  for await (const [frame, picture] of readPictures([...requests.keys()])) {
     signal.throwIfAborted();
-    const picture = await pictureAt(frame);
     if (!picture) continue;
-    for (const { track, box, rank } of pending) {
+    for (const { track, box, rank } of requests.get(frame)) {
       const [x, y] = box;
       const face = samples[frame].find(
         (f) => f.box.xmin / width === x && f.box.ymin / height === y,
@@ -61,7 +60,7 @@ async function collectPortraitEvidence(
   return evidence;
 }
 async function groupFacePortraits(
-  pictureAt,
+  readPictures,
   tracks,
   samples,
   width,
@@ -70,7 +69,7 @@ async function groupFacePortraits(
   sourceTimes,
 ) {
   const evidence = await collectPortraitEvidence(
-    pictureAt,
+    readPictures,
     tracks,
     samples,
     width,

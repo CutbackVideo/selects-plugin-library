@@ -13,7 +13,19 @@ const { FACE_DETECTION_VERSION } = require("./clip-face-analysis.cjs");
 // by a source frame; portrait grouping and motion recovery see one continuous clip.
 async function analyzeFaces(
   input,
-  { detect, pictureAt, track, progress, signal },
+  {
+    detect,
+    pictureAt,
+    readPictures = async function* (frames) {
+      for (const frame of frames) {
+        signal.throwIfAborted();
+        yield [frame, await pictureAt(frame)];
+      }
+    },
+    track,
+    progress,
+    signal,
+  },
 ) {
   const { fps, frameCount } = input.analysis;
   if (
@@ -72,7 +84,7 @@ async function analyzeFaces(
   const observations = normalizeFaceSamples(samples, width, height);
   const appearances = groupFaceAppearances(observations, times);
   const confirmsIdentity = await groupFacePortraits(
-    pictureAt,
+    readPictures,
     appearances,
     samples,
     width,

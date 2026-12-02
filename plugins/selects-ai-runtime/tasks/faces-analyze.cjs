@@ -40,7 +40,38 @@ async function analyze(request, config, outputDir, signal, emitProgress) {
     { fps, frameCount } = input.analysis;
   const ort = require(config.ortModule);
   const cache = trackingFrameCache(input, signal);
+  const windows = [];
   let width, height;
+  async function pictureAt(frame) {
+    const { stdout } = await run(
+      config.tools.ffmpeg,
+      [
+        "-nostdin",
+        "-loglevel",
+        "error",
+        "-ss",
+        String(input.sourceRange.startSeconds + frame / fps),
+        "-i",
+        input.source.path,
+        "-map",
+        "0:v:0",
+        "-frames:v",
+        "1",
+        "-vf",
+        "scale=" + width + ":" + height,
+        "-pix_fmt",
+        "rgb24",
+        "-f",
+        "rawvideo",
+        "pipe:1",
+      ],
+      { signal, encoding: "buffer", maxBuffer: width * height * 3 + 65536 },
+    );
+    return stdout.length === width * height * 3
+      ? portraitFrame(stdout, width, height, portraitPng)
+      : null;
+  }
+
   const scratch = await fs.mkdtemp(path.join(outputDir, "detect-"));
   try {
     return await analyzeFaces(input, {
@@ -65,6 +96,7 @@ async function analyze(request, config, outputDir, signal, emitProgress) {
           toolMilliseconds: 0,
         });
         cache.observe(video);
+        windows.push({ req, video });
         ({ width, height } = video);
         await runFaces({
           request: req,
@@ -84,34 +116,43 @@ async function analyze(request, config, outputDir, signal, emitProgress) {
           await fs.readFile(path.join(scratch, "faces.json"), "utf8"),
         );
       },
-      async pictureAt(frame) {
-        const { stdout } = await run(
-          config.tools.ffmpeg,
-          [
-            "-nostdin",
-            "-loglevel",
-            "error",
-            "-ss",
-            String(input.sourceRange.startSeconds + frame / fps),
-            "-i",
-            input.source.path,
-            "-map",
-            "0:v:0",
-            "-frames:v",
-            "1",
-            "-vf",
-            "scale=" + width + ":" + height,
-            "-pix_fmt",
-            "rgb24",
-            "-f",
-            "rawvideo",
-            "pipe:1",
-          ],
-          { signal, encoding: "buffer", maxBuffer: width * height * 3 + 65536 },
-        );
-        return stdout.length === width * height * 3
-          ? portraitFrame(stdout, width, height, portraitPng)
-          : null;
+      async *readPictures(frames) {
+        if (!cache.frameAligned) {
+          for (const frame of frames) yield [frame, await pictureAt(frame)];
+          return;
+        }
+        const pending = frames.sort((a, b) => a - b);
+        let next = 0;
+        for (const { req, video } of windows) {
+          if (next === pending.length) break;
+          const first = Math.round(video.frameTimes[0] * fps);
+          const indices = [];
+          while (
+            next < pending.length &&
+            pending[next] < first + video.frameTimes.length
+          )
+            indices.push(pending[next++] - first);
+          if (!indices.length) continue;
+          const wanted = new Set(indices);
+          for await (const frame of decodeFrames(
+            config,
+            req,
+            video,
+            signal,
+            () => {},
+            {
+              decoderWaitMs: 0,
+              decodedFrames: 0,
+            },
+            { frameIndices: indices, reuseFrameBuffer: true },
+          )) {
+            if (wanted.has(frame.index))
+              yield [
+                first + frame.index,
+                portraitFrame(frame.rgb, width, height, portraitPng),
+              ];
+          }
+        }
       },
       track: async ({ startSeconds, ...tracking }) =>
         trackRegion(
