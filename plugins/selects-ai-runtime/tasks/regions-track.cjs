@@ -44,7 +44,7 @@ function valid(r) {
   );
 }
 
-async function track(ffmpeg, worker, r, signal, progress) {
+async function track(ffmpeg, worker, r, signal, progress, cachedFrames) {
   if (!valid(r) || !(await stat(r.path)).isFile())
     throw Error("Invalid tracking input");
   signal.throwIfAborted();
@@ -64,15 +64,15 @@ async function track(ffmpeg, worker, r, signal, progress) {
     Math.min(height - y, Math.round(r.region.height * height)),
   );
   // Decode a short lead-in so fractional trim points include the frame already on screen.
-  function decode(startSeconds, count) {
+  async function* decode(startSeconds, count, reverse) {
     const seek = Math.max(0, Math.floor(startSeconds) - 1);
     const filter = [
       "setpts=PTS-" + (startSeconds - seek) + "/TB",
       "fps=" + r.fps + ":start_time=0:round=up",
       "scale=" + width + ":" + height + ":flags=bilinear",
-      ...(r.reverse ? ["trim=end_frame=" + count, "reverse"] : []),
+      ...(reverse ? ["trim=end_frame=" + count, "reverse"] : []),
     ].join(",");
-    return spawn(
+    const decoder = spawn(
       ffmpeg,
       [
         "-nostdin",
@@ -103,30 +103,35 @@ async function track(ffmpeg, worker, r, signal, progress) {
       ],
       { stdio: ["ignore", "pipe", "ignore"], windowsHide: true, signal },
     );
+    const done = exited(decoder);
+    void done.catch(() => {});
+    try {
+      yield* decoder.stdout;
+      await done;
+    } finally {
+      decoder.kill();
+    }
   }
-  async function* frames() {
+  async function* frames(
+    startSeconds = r.startSeconds,
+    frameCount = r.frameCount,
+    reverse = r.reverse,
+  ) {
     // Reverse bounded decoded windows while keeping one CSRT trajectory alive.
-    const limit = r.reverse
+    const limit = reverse
       ? Math.max(
           1,
           Math.min(96, Math.floor((32 * 1024 * 1024) / (width * height * 3))),
         )
-      : r.frameCount;
-    for (let remaining = r.frameCount; remaining > 0; ) {
+      : frameCount;
+    for (let remaining = frameCount; remaining > 0; ) {
       const count = Math.min(limit, remaining);
       remaining -= count;
-      const decoder = decode(
-        r.startSeconds + (r.reverse ? remaining / r.fps : 0),
+      yield* decode(
+        startSeconds + (reverse ? remaining / r.fps : 0),
         count,
+        reverse,
       );
-      const done = exited(decoder);
-      void done.catch(() => {});
-      try {
-        for await (const bytes of decoder.stdout) yield bytes;
-        await done;
-      } finally {
-        decoder.kill();
-      }
     }
   }
   const tracker = spawn(
@@ -171,7 +176,13 @@ async function track(ffmpeg, worker, r, signal, progress) {
   try {
     await Promise.all([
       exited(tracker),
-      pipeline(frames(), tracker.stdin, { signal }),
+      pipeline(
+        cachedFrames?.(r, width, height, frames) ?? frames(),
+        tracker.stdin,
+        {
+          signal,
+        },
+      ),
       readBoxes(),
     ]);
     if (offsets.length !== r.frameCount * 4)
@@ -187,7 +198,7 @@ async function track(ffmpeg, worker, r, signal, progress) {
   }
 }
 
-async function trackRegion(input, ffmpeg, signal, progress) {
+async function trackRegion(input, ffmpeg, signal, progress, cachedFrames) {
   const worker = path.join(
     __dirname,
     "../native/bin",
@@ -203,6 +214,7 @@ async function trackRegion(input, ffmpeg, signal, progress) {
     },
     signal,
     progress,
+    cachedFrames,
   );
 }
 module.exports = { trackRegion };

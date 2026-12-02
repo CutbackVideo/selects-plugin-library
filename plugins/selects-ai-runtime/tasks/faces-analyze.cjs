@@ -8,6 +8,7 @@ const { probeVideo, decodeFrames } = require("../lib/video.cjs");
 const { runFaces } = require("./faces-detect.cjs");
 const { analyzeFaces } = require("../lib/analyze-faces.cjs");
 const { portraitFrame } = require("../lib/portrait-evidence.cjs");
+const { trackingFrameCache } = require("../lib/tracking-frame-cache.cjs");
 const { trackRegion } = require("./regions-track.cjs");
 const { writeJson } = require("../lib/files.cjs");
 const { deflateSync, crc32 } = require("node:zlib");
@@ -38,6 +39,7 @@ async function analyze(request, config, outputDir, signal, emitProgress) {
   const { input } = request,
     { fps, frameCount } = input.analysis;
   const ort = require(config.ortModule);
+  const cache = trackingFrameCache(input, signal);
   let width, height;
   const scratch = await fs.mkdtemp(path.join(outputDir, "detect-"));
   try {
@@ -62,6 +64,7 @@ async function analyze(request, config, outputDir, signal, emitProgress) {
           toolCalls: 0,
           toolMilliseconds: 0,
         });
+        cache.observe(video);
         ({ width, height } = video);
         await runFaces({
           request: req,
@@ -116,6 +119,7 @@ async function analyze(request, config, outputDir, signal, emitProgress) {
           config.tools.ffmpeg,
           signal,
           () => {},
+          cache.frames,
         ).catch((error) => {
           signal.throwIfAborted();
           return null;

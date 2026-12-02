@@ -93,6 +93,7 @@
     "lib/track-box.cjs",
     "lib/track-face-from-region.cjs",
     "lib/tracking-frame-size.cjs",
+    "lib/tracking-frame-cache.cjs",
     "lib/video.cjs",
     "lib/visible-face-continuity.cjs",
     "lib/visible-face-mask.cjs",
