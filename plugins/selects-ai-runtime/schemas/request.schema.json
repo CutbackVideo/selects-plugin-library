@@ -17,7 +17,8 @@
         "person.matte",
         "speakers.detect",
         "regions.track",
-        "faces.analyze"
+        "faces.analyze",
+        "regions.follow"
       ]
     },
     "requestKey": {
@@ -120,6 +121,17 @@
           "required": [
             "fps",
             "frameCount"
+          ]
+        },
+        "follow": {
+          "type": "object",
+          "required": [
+            "fps",
+            "frameCount",
+            "matchWidth",
+            "direction",
+            "displayWidth",
+            "displayHeight"
           ]
         }
       },

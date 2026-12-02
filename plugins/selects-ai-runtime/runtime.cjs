@@ -56,14 +56,15 @@ async function main() {
   const emitProgress = progress => emit({ type: 'progress', ...progress });
   emit({ type: 'accepted', task: request.task, pid: process.pid, parentPid: process.ppid });
   emitProgress({ step: 'preparing' });
-  if (request.task === 'regions.track' || request.task === 'faces.analyze') {
+  if (request.task === 'regions.follow' || request.task === 'regions.track' || request.task === 'faces.analyze') {
     const analyzing = request.task === 'faces.analyze';
-    const document = analyzing ? await require('./tasks/faces-analyze.cjs').analyze(request,config,outputDir,controller.signal,emitProgress) : await require('./tasks/regions-track.cjs').trackRegion(request.input, config.tools.ffmpeg, controller.signal,
+    const following=request.task==='regions.follow';
+    const document = following ? await require('./tasks/regions-follow.cjs').follow(request.input,config.tools.ffmpeg,controller.signal) : analyzing ? await require('./tasks/faces-analyze.cjs').analyze(request,config,outputDir,controller.signal,emitProgress) : await require('./tasks/regions-track.cjs').trackRegion(request.input, config.tools.ffmpeg, controller.signal,
       completed => emitProgress({ step: request.task, completed, total: request.input.tracking.frameCount }));
-    const key = analyzing ? 'analysis' : 'track';
+    const key = following ? 'follow' : analyzing ? 'analysis' : 'track';
     const filename = key + '.json';
     await fs.writeFile(path.join(outputDir,filename), JSON.stringify(document), {flag:'wx'});
-    const summary = { contractVersion: 1, task: request.task, status: 'succeeded', files: { [key]: filename }, metrics: { frames: analyzing ? document.frames : document.offsets.length / 4 }, diagnostics: {} };
+    const summary = { contractVersion: 1, task: request.task, status: 'succeeded', files: { [key]: filename }, metrics: { frames: following ? request.input.follow.frameCount : analyzing ? document.frames : document.offsets.length / 4 }, diagnostics: {} };
     await writeJson(path.join(outputDir, 'result.json'), summary);
     await writeJson(path.join(outputDir, 'worker-state.json'), {status: 'succeeded'});
     emit({ type: 'result', result: summary });

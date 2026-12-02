@@ -54,6 +54,10 @@
     "faces.analyze": {
       "output": "schemas/analysis.schema.json",
       "model": "yunet-2023mar"
+    },
+    "regions.follow": {
+      "algorithm": "OpenCV CSRT with reference patch matching",
+      "output": "schemas/follow.schema.json"
     }
   },
   "platforms": [

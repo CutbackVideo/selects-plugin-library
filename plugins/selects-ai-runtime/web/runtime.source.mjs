@@ -1,5 +1,6 @@
 import analysis from '../lib/analyze-faces.cjs';
 import portraits from '../lib/portrait-evidence.cjs';
+import followRegion from '../lib/follow-region.cjs';
 import regionTrack from '../lib/web-region-track.cjs';
 // Web runtime contract v1 for selects-ai-runtime: faces.detect,
 // speakers.detect and person.matte in a browser.
@@ -60,7 +61,7 @@ const { encodeGrayPng } = grayPng;
 const { constantFrameRate } = constantFrameRateClock;
 
 export const contractVersion = 1;
-export const tasks = Object.freeze(['faces.detect', 'speakers.detect', 'person.matte', 'regions.track', 'faces.analyze']);
+export const tasks = Object.freeze(['faces.detect', 'speakers.detect', 'person.matte', 'regions.follow', 'regions.track', 'faces.analyze']);
 
 const YUNET = runtimeAssets.MODELS['faces.detect'];
 const LIGHT_ASD = runtimeAssets.MODELS['speakers.detect'];
@@ -187,6 +188,23 @@ export async function run(context) {
   if (request?.contractVersion !== 1) throw new Error('Unsupported web runtime request contract');
   if (!tasks.includes(request.task)) throw new Error(`The web runtime does not support ${request.task}`);
   if (request.task === 'faces.analyze') return runFaceAnalysis(context);
+  if(request.task==='regions.follow'){
+    const {input}=request, start=input.sourceRange.startSeconds;
+    const result=await followRegion.followRegion(input.follow,{
+      signal:context.signal,
+      async picture(frame,width){
+        for await(const canvas of context.source.canvasesAt([start+(frame+0.001)/input.follow.fps],width)){
+          return followRegion.grayImage(canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data,canvas.width,canvas.height,4);
+        }
+        return null;
+      },
+      async track({startSeconds,...tracking}){
+        const output=await regionTrack.runRegion({...context,request:{input:{sourceRange:{startSeconds:start+startSeconds},tracking}}});
+        return output.files.track.json;
+      }
+    });
+    return {files:{follow:{name:'follow.json',mediaType:'application/json',json:result}},metrics:{frames:input.follow.frameCount},diagnostics:{}};
+  }
   if (request.task === 'regions.track') return regionTrack.runRegion(context);
   if (request.task === 'person.matte') {
     if ((request.input.provider ?? 'auto') !== 'auto') throw new Error('Person matte on web supports the auto provider (WebGPU) only');

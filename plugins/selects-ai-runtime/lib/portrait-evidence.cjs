@@ -54,7 +54,21 @@ function portraitFrame(rgb, width, height, encode) {
           ),
         );
       });
-      return encode(crop);
+      const samples = Uint8Array.from({ length: 256 }, (_, i) => {
+        const x = 8 + (i % 16) * 3,
+          y = 8 + Math.floor(i / 16) * 3;
+        let luma = 0;
+        for (let dy = 0; dy < 3; dy++)
+          for (let dx = 0; dx < 3; dx++) {
+            const at = ((y + dy) * 64 + x + dx) * 3;
+            luma += crop[at] + 2 * crop[at + 1] + crop[at + 2];
+          }
+        return Math.round(luma / 36);
+      });
+      return {
+        image: await encode(crop),
+        feature: btoa(String.fromCharCode(...samples)),
+      };
     },
   };
 }

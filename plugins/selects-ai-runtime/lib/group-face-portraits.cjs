@@ -107,7 +107,8 @@ async function groupFacePortraits(
     if (!group) {
       group = { person: groups.length, lastFrame: 0, signatures };
       groups.push(group);
-      track.portrait = sample.portrait;
+      track.portrait = sample.portrait?.image;
+      track.thumbnailFeature = sample.portrait?.feature;
       if (signatures[0])
         track.portraitSignature = btoa(
           String.fromCharCode(

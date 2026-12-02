@@ -34,7 +34,7 @@ function emit(progress) { process.stdout.write(`${JSON.stringify({ type: 'progre
 
 async function main() {
   const task = argument('--task'), model = MODELS[task === 'faces.analyze' ? 'faces.detect' : task];
-  if (task === 'regions.track') {
+  if (task === 'regions.track' || task === 'regions.follow') {
     const worker = process.platform === 'win32' ? 'selects-csrt.exe' : 'selects-csrt';
     const filename = path.join(__dirname, 'native/bin', worker);
     if (await digestFile(filename) !== require('./native/bin-sha256.json')[worker]) throw new Error('Invalid CSRT worker');

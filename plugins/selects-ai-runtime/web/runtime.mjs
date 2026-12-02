@@ -321,7 +321,8 @@ async function groupFacePortraits(
     if (!group) {
       group = { person: groups.length, lastFrame: 0, signatures };
       groups.push(group);
-      track.portrait = sample.portrait;
+      track.portrait = sample.portrait?.image;
+      track.thumbnailFeature = sample.portrait?.feature;
       if (signatures[0])
         track.portraitSignature = btoa(
           String.fromCharCode(
@@ -3534,6 +3535,97 @@ async function recoverUpperBodyGaps(
 
 module.exports = { recoverUpperBodyGaps };
   },
+  // --- lib/match-face-subjects.cjs (embedded verbatim) ---
+  "lib/match-face-subjects.cjs": function (module, exports, require) {
+function alignedThumbnailScore(a, b) {
+  let best = a.reduce((sum, x, i) => sum + x * b[i], 0);
+  for (let dy = -1; dy <= 1; dy++)
+    for (let dx = -1; dx <= 1; dx++) {
+      let aa = 0,
+        bb = 0,
+        ab = 0,
+        sa = 0,
+        sb = 0;
+      for (let y = 2; y < 14; y++)
+        for (let x = 2; x < 14; x++) {
+          const u = a[y * 16 + x],
+            v = b[(y + dy) * 16 + x + dx];
+          aa += u * u;
+          bb += v * v;
+          ab += u * v;
+          sa += u;
+          sb += v;
+        }
+      const norm = Math.sqrt((aa - (sa * sa) / 144) * (bb - (sb * sb) / 144));
+      if (norm > 0) best = Math.max(best, (ab - (sa * sb) / 144) / norm);
+    }
+  return best;
+}
+
+function vector(encoded, offset) {
+  if (!encoded) return;
+  const values = Float32Array.from(
+    atob(encoded),
+    (ch) => ch.charCodeAt(0) - offset,
+  );
+  const mean =
+    offset === 0 ? values.reduce((a, b) => a + b, 0) / values.length : 0;
+  const centered = values.map((x) => x - mean),
+    norm = Math.hypot(...centered);
+  if (norm > 0) return centered.map((x) => x / norm);
+}
+function evidence(ref) {
+  return {
+    key: ref.subjectKey,
+    pixels: vector(ref.thumbnailFeature, 0),
+    signature: vector(ref.portraitSignature, 128),
+  };
+}
+function score(a, b) {
+  return Math.max(
+    a.pixels && b.pixels ? alignedThumbnailScore(a.pixels, b.pixels) : -1,
+    a.signature && b.signature
+      ? a.signature.reduce((sum, n, i) => sum + n * b.signature[i], 0)
+      : -1,
+  );
+}
+function matchFaceSubjects(appearances, references) {
+  const people = new Map();
+  for (const face of appearances)
+    if (!people.has(face.person)) people.set(face.person, face);
+  const known = references.map(evidence);
+  const candidates = Array.from(people.values(), (face) => {
+    const scores = new Map(),
+      current = evidence(face);
+    for (const prior of known)
+      scores.set(
+        prior.key,
+        Math.max(scores.get(prior.key) ?? -1, score(current, prior)),
+      );
+    return {
+      face,
+      scores,
+      ranked: [...scores.entries()].sort((a, b) => b[1] - a[1]),
+    };
+  });
+  for (const candidate of candidates) {
+    const best = candidate.ranked[0];
+    const confirmed =
+      best &&
+      best[1] >= 0.93 &&
+      best[1] - (candidate.ranked[1]?.[1] ?? -1) >= 0.07 &&
+      !candidates.some(
+        (other) =>
+          other !== candidate &&
+          (other.scores.get(best[0]) ?? -1) > best[1] - 0.07,
+      );
+    candidate.face.subjectKey = confirmed ? best[0] : crypto.randomUUID();
+  }
+  for (const face of appearances)
+    face.subjectKey = people.get(face.person).subjectKey;
+}
+module.exports = { matchFaceSubjects };
+  },
   // --- lib/analyze-faces.cjs (embedded verbatim) ---
   "lib/analyze-faces.cjs": function (module, exports, require) {
 "use strict";
@@ -3648,6 +3740,10 @@ async function analyzeFaces(
     signal,
   );
   if (gaps.length) analysis.upperBodyGaps = gaps;
+  require("./match-face-subjects.cjs").matchFaceSubjects(
+    analysis.appearances,
+    input.analysis.references ?? [],
+  );
   return analysis;
 }
 module.exports = { analyzeFaces };
@@ -3710,11 +3806,318 @@ function portraitFrame(rgb, width, height, encode) {
           ),
         );
       });
-      return encode(crop);
+      const samples = Uint8Array.from({ length: 256 }, (_, i) => {
+        const x = 8 + (i % 16) * 3,
+          y = 8 + Math.floor(i / 16) * 3;
+        let luma = 0;
+        for (let dy = 0; dy < 3; dy++)
+          for (let dx = 0; dx < 3; dx++) {
+            const at = ((y + dy) * 64 + x + dx) * 3;
+            luma += crop[at] + 2 * crop[at + 1] + crop[at + 2];
+          }
+        return Math.round(luma / 36);
+      });
+      return {
+        image: await encode(crop),
+        feature: btoa(String.fromCharCode(...samples)),
+      };
     },
   };
 }
 module.exports = { portraitFrame };
+  },
+  // --- lib/region-appearance.cjs (embedded verbatim) ---
+  "lib/region-appearance.cjs": function (module, exports, require) {
+exports.referencePatch = referencePatch;
+exports.findBoxAppearance = findBoxAppearance;
+const SIDE = 10;
+function patch(img, x, y, w, h) {
+  const raw = [];
+  for (let j = 0; j < SIDE; j++)
+    for (let i = 0; i < SIDE; i++)
+      raw.push(
+        img.gray[
+          Math.min(img.h - 1, y + Math.floor(((j + 0.5) * h) / SIDE)) * img.w +
+            Math.min(img.w - 1, x + Math.floor(((i + 0.5) * w) / SIDE))
+        ],
+      );
+  return raw;
+}
+function referencePatch(ref, rect) {
+  const x = Math.max(0, Math.round(rect[0] * ref.w)),
+    y = Math.max(0, Math.round(rect[1] * ref.h));
+  const w = Math.round((rect[2] - rect[0]) * ref.w),
+    h = Math.round((rect[3] - rect[1]) * ref.h);
+  if (w < 5 || h < 5) return;
+  const sample = patch(ref, x, y, w, h),
+    mean = sample.reduce((a, b) => a + b, 0) / sample.length;
+  const centered = sample.map((v) => v - mean),
+    energy = centered.reduce((a, b) => a + b * b, 0);
+  if (energy < sample.length * 100) return;
+  return { sample, w, h };
+}
+function findBoxAppearance(ref, img) {
+  if (!ref) return;
+  const { sample, w, h } = ref;
+  const mean = sample.reduce((sum, n) => sum + n, 0) / sample.length,
+    centered = sample.map((n) => n - mean),
+    energy = centered.reduce((sum, n) => sum + n * n, 0);
+  const matches = [];
+  for (const scale of [1, 0.8, 1.25]) {
+    const sw = Math.max(5, Math.round(w * scale)),
+      sh = Math.max(5, Math.round(h * scale));
+    for (let yy = 0; yy + sh <= img.h; yy += Math.max(1, Math.floor(sh / 12)))
+      for (
+        let xx = 0;
+        xx + sw <= img.w;
+        xx += Math.max(1, Math.floor(sw / 12))
+      ) {
+        const pixels = patch(img, xx, yy, sw, sh);
+        let sum = 0,
+          squares = 0,
+          cross = 0;
+        for (let i = 0; i < pixels.length; i++) {
+          const v = pixels[i];
+          sum += v;
+          squares += v * v;
+          cross += v * centered[i];
+        }
+        const variance = squares - (sum * sum) / pixels.length;
+        if (variance < pixels.length * 64) continue;
+        const score = cross / Math.sqrt(energy * variance);
+        if (score > 0.84) matches.push({ x: xx, y: yy, w: sw, h: sh, score });
+      }
+  }
+  matches.sort((a, b) => b.score - a.score);
+  const best = matches[0];
+  if (!best || best.score < 0.9) return;
+  const rival = matches.find(
+    (m) =>
+      Math.abs(m.x + m.w / 2 - (best.x + best.w / 2)) > best.w * 0.5 ||
+      Math.abs(m.y + m.h / 2 - (best.y + best.h / 2)) > best.h * 0.5,
+  );
+  if (rival && best.score - rival.score < 0.055) return;
+  return [
+    best.x / img.w,
+    best.y / img.h,
+    (best.x + best.w) / img.w,
+    (best.y + best.h) / img.h,
+  ];
+}
+  },
+  // --- lib/track-box.cjs (embedded verbatim) ---
+  "lib/track-box.cjs": function (module, exports, require) {
+exports.trackBox = trackBox;
+async function trackBox(
+  track,
+  path,
+  displayWidth,
+  displayHeight,
+  fps,
+  frames,
+  firstSourceFrame,
+  box,
+  direction,
+  signal,
+) {
+  const [x, y, right, bottom] = box.rect;
+  if (box.anchor < firstSourceFrame || box.anchor >= firstSourceFrame + frames)
+    throw Error("Box anchor is outside this range");
+  const first = direction === "after" ? box.anchor : firstSourceFrame,
+    last = direction === "before" ? box.anchor : firstSourceFrame + frames - 1;
+  const bounds = Array((last - first + 1) * 4).fill(-1),
+    review = new Set();
+  bounds.splice((box.anchor - first) * 4, 4, ...box.rect);
+  for (const end of [first, last]) {
+    if (end === box.anchor) continue;
+    const reverse = end < box.anchor;
+    const count = Math.abs(end - box.anchor) + 1;
+    const result = await track(
+      {
+        path,
+        displayWidth,
+        displayHeight,
+        fps,
+        startSeconds: (Math.min(box.anchor, end) - firstSourceFrame) / fps,
+        frameCount: count,
+        reverse,
+        region: { x, y, width: right - x, height: bottom - y },
+      },
+      signal,
+    );
+    if (!result || result.offsets.length !== count * 4)
+      throw Error("Region tracking failed");
+    const lost = Math.min(...result.lost, Infinity),
+      absent = new Set(result.absent);
+    const uncertain = new Set([
+      ...(result.review ?? []),
+      ...(result.uncertain ?? []),
+    ]);
+    for (let j = 1; j < count; j++) {
+      const f = box.anchor + (reverse ? -j : j);
+      if (j >= lost || uncertain.has(j) || absent.has(j)) {
+        review.add(f);
+        continue;
+      }
+      const [dx, dy, dw, dh] = result.offsets.slice(j * 4, j * 4 + 4);
+      bounds.splice(
+        (f - first) * 4,
+        4,
+        x + dx,
+        y + dy,
+        right + dx + dw,
+        bottom + dy + dh,
+      );
+    }
+  }
+  return {
+    ...box,
+    motion: { first, bounds, review: [...review].sort((a, b) => a - b) },
+  };
+}
+  },
+  // --- lib/recover-region-boundary.cjs (embedded verbatim) ---
+  "lib/recover-region-boundary.cjs": function (module, exports, require) {
+const {
+  referencePatch,
+  findBoxAppearance,
+} = require("./region-appearance.cjs");
+exports.recoverBoundaryFrames = recoverBoundaryFrames;
+/** Only extend a confirmed boundary seed through consecutive matching pictures. */
+async function recoverBoundaryFrames(box, first, width, picture, signal) {
+  const motion = box.motion;
+  if (!motion?.review.length) return;
+  const unresolved = new Set(motion.review);
+  const index = (f) => (f - motion.first) * 4;
+  for (const direction of [-1, 1]) {
+    let frame = box.anchor + direction;
+    while (
+      index(frame) >= 0 &&
+      index(frame) < motion.bounds.length &&
+      !unresolved.has(frame)
+    )
+      frame += direction;
+    if (!unresolved.has(frame)) continue;
+    const last = frame - direction,
+      i = index(last),
+      rect = motion.bounds.slice(i, i + 4);
+    const blob = await picture(last - first, width);
+    if (!blob) continue;
+    const reference = referencePatch(blob, rect);
+    let previous = rect;
+    while (unresolved.has(frame)) {
+      signal.throwIfAborted();
+      const blob = await picture(frame - first, width);
+      if (!blob) break;
+      const match = findBoxAppearance(reference, blob);
+      if (
+        !match ||
+        Math.abs(match[0] - previous[0]) > (rect[2] - rect[0]) * 0.45 ||
+        Math.abs(match[1] - previous[1]) > (rect[3] - rect[1]) * 0.45
+      )
+        break;
+      motion.bounds.splice(index(frame), 4, ...match);
+      unresolved.delete(frame);
+      previous = match;
+      frame += direction;
+    }
+  }
+  motion.review = motion.review.filter((f) => unresolved.has(f));
+}
+  },
+  // --- lib/follow-region.cjs (embedded verbatim) ---
+  "lib/follow-region.cjs": function (module, exports, require) {
+"use strict";
+const {
+  referencePatch,
+  findBoxAppearance,
+} = require("./region-appearance.cjs");
+const { trackBox } = require("./track-box.cjs");
+const { recoverBoundaryFrames } = require("./recover-region-boundary.cjs");
+function grayImage(bytes, w, h, channels) {
+  return {
+    w,
+    h,
+    gray: Uint8Array.from(
+      { length: w * h },
+      (_, i) =>
+        (bytes[i * channels] +
+          2 * bytes[i * channels + 1] +
+          bytes[i * channels + 2]) /
+        4,
+    ),
+  };
+}
+// All frames in this contract are relative to the supplied clip range.
+async function followRegion(input, { picture, track, signal }) {
+  const {
+    fps,
+    frameCount,
+    displayWidth,
+    displayHeight,
+    matchWidth,
+    direction,
+    reference,
+    capture,
+    repair,
+    correspondingFrame,
+  } = input;
+  let { seed } = input,
+    captured;
+  if (
+    !Number.isInteger(frameCount) ||
+    frameCount <= 0 ||
+    frameCount > 1000000 ||
+    !Number.isFinite(fps) ||
+    fps <= 0 ||
+    !Number.isInteger(matchWidth) ||
+    matchWidth < 192 ||
+    matchWidth > 512
+  )
+    throw Error("Invalid region range");
+  if (seed && capture) {
+    const image = await picture(seed.anchor, matchWidth);
+    if (image) captured = referencePatch(image, seed.rect);
+  } else if (!seed && reference) {
+    const probes = new Set();
+    if (correspondingFrame >= 0 && correspondingFrame < frameCount)
+      probes.add(correspondingFrame);
+    for (let i = 0; i < frameCount; i += Math.max(1, Math.round(fps / 2)))
+      probes.add(i);
+    for (const i of probes) {
+      signal.throwIfAborted();
+      const img = await picture(i, matchWidth);
+      const rect = img && findBoxAppearance(reference, img);
+      if (rect) {
+        seed = { anchor: i, rect };
+        break;
+      }
+    }
+  }
+  if (!seed) return { match: null };
+  const result = await trackBox(
+    track,
+    "",
+    displayWidth,
+    displayHeight,
+    fps,
+    frameCount,
+    0,
+    seed,
+    direction,
+    signal,
+  );
+  if (repair)
+    await recoverBoundaryFrames(
+      result,
+      0,
+      Math.max(384, matchWidth),
+      picture,
+      signal,
+    );
+  return { match: result, ...(captured && { reference: captured }) };
+}
+module.exports = { grayImage, followRegion };
   },
   // --- lib/tracking-frame-size.cjs (embedded verbatim) ---
   "lib/tracking-frame-size.cjs": function (module, exports, require) {
@@ -4832,6 +5235,7 @@ function requireShared(id) {
 }
 const analysis = requireShared("lib/analyze-faces.cjs");
 const portraits = requireShared("lib/portrait-evidence.cjs");
+const followRegion = requireShared("lib/follow-region.cjs");
 const regionTrack = requireShared("lib/web-region-track.cjs");
 // Web runtime contract v1 for selects-ai-runtime: faces.detect,
 // speakers.detect and person.matte in a browser.
@@ -4892,7 +5296,7 @@ const { encodeGrayPng } = grayPng;
 const { constantFrameRate } = constantFrameRateClock;
 
 export const contractVersion = 1;
-export const tasks = Object.freeze(['faces.detect', 'speakers.detect', 'person.matte', 'regions.track', 'faces.analyze']);
+export const tasks = Object.freeze(['faces.detect', 'speakers.detect', 'person.matte', 'regions.follow', 'regions.track', 'faces.analyze']);
 
 const YUNET = runtimeAssets.MODELS['faces.detect'];
 const LIGHT_ASD = runtimeAssets.MODELS['speakers.detect'];
@@ -5019,6 +5423,23 @@ export async function run(context) {
   if (request?.contractVersion !== 1) throw new Error('Unsupported web runtime request contract');
   if (!tasks.includes(request.task)) throw new Error(`The web runtime does not support ${request.task}`);
   if (request.task === 'faces.analyze') return runFaceAnalysis(context);
+  if(request.task==='regions.follow'){
+    const {input}=request, start=input.sourceRange.startSeconds;
+    const result=await followRegion.followRegion(input.follow,{
+      signal:context.signal,
+      async picture(frame,width){
+        for await(const canvas of context.source.canvasesAt([start+(frame+0.001)/input.follow.fps],width)){
+          return followRegion.grayImage(canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data,canvas.width,canvas.height,4);
+        }
+        return null;
+      },
+      async track({startSeconds,...tracking}){
+        const output=await regionTrack.runRegion({...context,request:{input:{sourceRange:{startSeconds:start+startSeconds},tracking}}});
+        return output.files.track.json;
+      }
+    });
+    return {files:{follow:{name:'follow.json',mediaType:'application/json',json:result}},metrics:{frames:input.follow.frameCount},diagnostics:{}};
+  }
   if (request.task === 'regions.track') return regionTrack.runRegion(context);
   if (request.task === 'person.matte') {
     if ((request.input.provider ?? 'auto') !== 'auto') throw new Error('Person matte on web supports the auto provider (WebGPU) only');

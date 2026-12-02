@@ -20,7 +20,8 @@
         "person.matte",
         "speakers.detect",
         "regions.track",
-        "faces.analyze"
+        "faces.analyze",
+        "regions.follow"
       ]
     },
     "status": {

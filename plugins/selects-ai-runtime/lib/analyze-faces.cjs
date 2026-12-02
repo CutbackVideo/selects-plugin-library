@@ -110,6 +110,10 @@ async function analyzeFaces(
     signal,
   );
   if (gaps.length) analysis.upperBodyGaps = gaps;
+  require("./match-face-subjects.cjs").matchFaceSubjects(
+    analysis.appearances,
+    input.analysis.references ?? [],
+  );
   return analysis;
 }
 module.exports = { analyzeFaces };

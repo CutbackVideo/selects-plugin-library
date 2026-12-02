@@ -1,0 +1,17 @@
+{
+  "type": "object",
+  "required": [
+    "match"
+  ],
+  "properties": {
+    "match": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "reference": {
+      "type": "object"
+    }
+  }
+}
