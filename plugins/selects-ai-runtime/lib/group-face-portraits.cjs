@@ -1,0 +1,145 @@
+"use strict";
+// Compare the inner face in a coordinate system fixed to the eyes. Centering and
+// normalizing luminance reduces the effect of different exposure between shots.
+function similarity(a, b) {
+  return a.reduce((sum, v, i) => sum + v * b[i], 0);
+}
+async function collectPortraitEvidence(
+  pictureAt,
+  tracks,
+  samples,
+  width,
+  height,
+  signal,
+  sourceTimes,
+) {
+  const requests = new Map();
+  const evidence = tracks.map(() => ({
+    signatures: [],
+    signatureTimes: [],
+    portrait: undefined,
+    bestRank: Infinity,
+  }));
+  tracks.forEach((track, trackIndex) => {
+    const indices = [
+      ...new Set([
+        Math.floor(track.boxes.length / 2),
+        0,
+        Math.floor(track.boxes.length / 4),
+        Math.floor((3 * track.boxes.length) / 4),
+        track.boxes.length - 1,
+      ]),
+    ];
+    indices.forEach((index, rank) => {
+      const frame = track.first + index;
+      const request = { track: trackIndex, box: track.boxes[index], rank };
+      const pending = requests.get(frame);
+      if (pending) pending.push(request);
+      else requests.set(frame, [request]);
+    });
+  });
+  // A crowded frame may be the source of many cards. Decode it once and keep
+  // the per-track sample priority when choosing portraits and grouping faces.
+  for (const [frame, pending] of requests) {
+    signal.throwIfAborted();
+    const picture = await pictureAt(frame);
+    if (!picture) continue;
+    for (const { track, box, rank } of pending) {
+      const [x, y] = box;
+      const face = samples[frame].find(
+        (f) => f.box.xmin / width === x && f.box.ymin / height === y,
+      );
+      const record = evidence[track];
+      record.signatures[rank] = face && picture.signature(face);
+      record.signatureTimes[rank] = sourceTimes[frame];
+      if (rank < record.bestRank) {
+        record.portrait = await picture.portrait(box);
+        record.bestRank = rank;
+      }
+    }
+  }
+  return evidence;
+}
+async function groupFacePortraits(
+  pictureAt,
+  tracks,
+  samples,
+  width,
+  height,
+  signal,
+  sourceTimes,
+) {
+  const evidence = await collectPortraitEvidence(
+    pictureAt,
+    tracks,
+    samples,
+    width,
+    height,
+    signal,
+    sourceTimes,
+  );
+  const groups = [];
+  for (const [index, track] of tracks.entries()) {
+    signal.throwIfAborted();
+    const sample = evidence[index];
+    const signatures = sample.signatures.filter((item) => item !== undefined);
+    const matches = groups
+      .filter((g) => g.lastFrame < track.first)
+      .map((group) => ({
+        group,
+        score: Math.max(
+          -1,
+          ...group.signatures.flatMap((a) =>
+            signatures.map((b) => similarity(a, b)),
+          ),
+        ),
+      }))
+      .sort((a, b) => b.score - a.score);
+    // Prefer an extra selected thumbnail to merging an uncertain bystander
+    // with someone the editor may deliberately leave visible.
+    const best = matches[0];
+    let group =
+      best &&
+      best.score >= 0.87 &&
+      best.score - (matches[1]?.score ?? -1) >= 0.07
+        ? best.group
+        : undefined;
+    if (!group) {
+      group = { person: groups.length, lastFrame: 0, signatures };
+      groups.push(group);
+      track.portrait = sample.portrait;
+      if (signatures[0])
+        track.portraitSignature = btoa(
+          String.fromCharCode(
+            ...signatures[0].map((v) => 128 + Math.round(127 * v)),
+          ),
+        );
+    } else {
+      group.signatures = [...group.signatures.slice(0, 5), ...signatures];
+    }
+    track.person = group.person;
+    group.lastFrame = track.first + track.boxes.length - 1;
+  }
+  const byTrack = new Map(
+    tracks.map((track, index) => [track, evidence[index]]),
+  );
+  const distinctSignatures = (track) => {
+    const record = byTrack.get(track);
+    const distinct = new Map();
+    record?.signatures.forEach((value, index) => {
+      if (value) distinct.set(record.signatureTimes[index], value);
+    });
+    return [...distinct.values()];
+  };
+  const supported = (source, target) =>
+    source.filter((a) => target.some((b) => similarity(a, b) >= 0.88)).length >=
+    2;
+  const confirm = (before, after) => {
+    const a = distinctSignatures(before);
+    const b = distinctSignatures(after);
+    return supported(a, b) && supported(b, a);
+  };
+  return confirm;
+}
+
+module.exports = { groupFacePortraits };

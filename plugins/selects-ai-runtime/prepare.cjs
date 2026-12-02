@@ -33,7 +33,7 @@ process.on('message', message => { if (message?.type === 'stop') abort(); });
 function emit(progress) { process.stdout.write(`${JSON.stringify({ type: 'progress', ...progress })}\n`); }
 
 async function main() {
-  const task = argument('--task'), model = MODELS[task];
+  const task = argument('--task'), model = MODELS[task === 'faces.analyze' ? 'faces.detect' : task];
   if (task === 'regions.track') {
     const worker = process.platform === 'win32' ? 'selects-csrt.exe' : 'selects-csrt';
     const filename = path.join(__dirname, 'native/bin', worker);
@@ -83,7 +83,7 @@ async function main() {
     await verifyModel(models.yunet);
   }
   controller.signal.throwIfAborted();
-  if (task === 'faces.detect') {
+  if (task === 'faces.detect' || task === 'faces.analyze') {
     const hashes = require('./native/bin-sha256.json');
     const workers = process.platform === 'win32' ? ['selects-csrt.exe'] : ['selects-csrt', 'face_coverage'];
     for (const worker of workers) {

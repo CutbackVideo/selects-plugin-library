@@ -1,3 +1,5 @@
+import analysis from '../lib/analyze-faces.cjs';
+import portraits from '../lib/portrait-evidence.cjs';
 import regionTrack from '../lib/web-region-track.cjs';
 // Web runtime contract v1 for selects-ai-runtime: faces.detect,
 // speakers.detect and person.matte in a browser.
@@ -58,7 +60,7 @@ const { encodeGrayPng } = grayPng;
 const { constantFrameRate } = constantFrameRateClock;
 
 export const contractVersion = 1;
-export const tasks = Object.freeze(['faces.detect', 'speakers.detect', 'person.matte', 'regions.track']);
+export const tasks = Object.freeze(['faces.detect', 'speakers.detect', 'person.matte', 'regions.track', 'faces.analyze']);
 
 const YUNET = runtimeAssets.MODELS['faces.detect'];
 const LIGHT_ASD = runtimeAssets.MODELS['speakers.detect'];
@@ -184,6 +186,7 @@ export async function run(context) {
   const { request } = context;
   if (request?.contractVersion !== 1) throw new Error('Unsupported web runtime request contract');
   if (!tasks.includes(request.task)) throw new Error(`The web runtime does not support ${request.task}`);
+  if (request.task === 'faces.analyze') return runFaceAnalysis(context);
   if (request.task === 'regions.track') return regionTrack.runRegion(context);
   if (request.task === 'person.matte') {
     if ((request.input.provider ?? 'auto') !== 'auto') throw new Error('Person matte on web supports the auto provider (WebGPU) only');
@@ -567,4 +570,41 @@ async function runMatte(context) {
     planarBuffer?.destroy();
     try { await session?.release(); } finally { device.destroy(); }
   }
+}
+
+async function runFaceAnalysis(context) {
+  const {request:{input},signal,source}=context;
+  const {fps,frameCount}=input.analysis;
+  const result=await analysis.analyzeFaces(input,{
+    signal,progress:completed=>context.emitProgress({step:'faces.analyze',completed,total:frameCount}),
+    async detect(sourceRange){
+      const window=await source.openRange(sourceRange);
+      try {
+        const request={contractVersion:1,task:'faces.detect',input:{source:input.source,sourceRange,denseFaces:true,scoreThreshold:0.4,sampleEverySeconds:1/(2*fps)}};
+        const detected=await runFaces({...context,request,source:window,emitProgress:()=>{}});
+        return detected.files.detections.json;
+      } finally {window.dispose();}
+    },
+    async pictureAt(frame) {
+      for await (const canvas of source.canvasesAt([input.sourceRange.startSeconds+(frame+.25)/fps],source.width)){
+        const {width,height}=canvas,ctx=canvas.getContext('2d');
+        const rgba=ctx.getImageData(0,0,width,height).data;
+        const rgb=Uint8Array.from({length:width*height*3},(_,i)=>rgba[Math.floor(i/3)*4+i%3]);
+        return portraits.portraitFrame(rgb,width,height,async crop=>{
+          const tile=new OffscreenCanvas(64,64),p=tile.getContext('2d'),image=p.createImageData(64,64);
+          for(let i=0;i<64*64;i++){image.data.set(crop.subarray(i*3,i*3+3),i*4);image.data[i*4+3]=255;}
+          p.putImageData(image,0,0);
+          const blob=await tile.convertToBlob({type:'image/jpeg',quality:.8});
+          return 'data:image/jpeg;base64,'+btoa(String.fromCharCode(...new Uint8Array(await blob.arrayBuffer())));
+        });
+      }
+    },
+    async track({startSeconds,...tracking}){
+      try {
+        const job={...context,request:{task:'regions.track',input:{tracking,sourceRange:{startSeconds}}},emitProgress:()=>{}};
+        return (await regionTrack.runRegion(job)).files.track.json;
+      } catch(error){signal.throwIfAborted();return null;}
+    }
+  });
+  return {files:{analysis:{name:'analysis.json',mediaType:'application/json',json:result}},metrics:{frames:result.frames},diagnostics:{}};
 }

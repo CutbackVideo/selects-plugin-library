@@ -19,7 +19,8 @@
         "faces.detect",
         "person.matte",
         "speakers.detect",
-        "regions.track"
+        "regions.track",
+        "faces.analyze"
       ]
     },
     "status": {

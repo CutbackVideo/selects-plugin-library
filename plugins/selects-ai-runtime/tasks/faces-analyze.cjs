@@ -1,0 +1,128 @@
+"use strict";
+const path = require("node:path");
+const { execFile } = require("node:child_process");
+const { promisify } = require("node:util");
+const run = promisify(execFile);
+const fs = require("node:fs/promises");
+const { probeVideo, decodeFrames } = require("../lib/video.cjs");
+const { runFaces } = require("./faces-detect.cjs");
+const { analyzeFaces } = require("../lib/analyze-faces.cjs");
+const { portraitFrame } = require("../lib/portrait-evidence.cjs");
+const { trackRegion } = require("./regions-track.cjs");
+const { writeJson } = require("../lib/files.cjs");
+const { deflateSync, crc32 } = require("node:zlib");
+function portraitPng(rgb) {
+  function chunk(name, data) {
+    const payload = Buffer.concat([Buffer.from(name), data]),
+      size = Buffer.alloc(4),
+      crc = Buffer.alloc(4);
+    size.writeUInt32BE(data.length);
+    crc.writeUInt32BE(crc32(payload));
+    return Buffer.concat([size, payload, crc]);
+  }
+  const header = Buffer.from([0, 0, 0, 64, 0, 0, 0, 64, 8, 2, 0, 0, 0]);
+  const rows = Buffer.alloc(64 * 193);
+  for (let y = 0; y < 64; y++)
+    rows.set(rgb.subarray(y * 192, (y + 1) * 192), y * 193 + 1);
+  return (
+    "data:image/png;base64," +
+    Buffer.concat([
+      Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]),
+      chunk("IHDR", header),
+      chunk("IDAT", deflateSync(rows)),
+      chunk("IEND", Buffer.alloc(0)),
+    ]).toString("base64")
+  );
+}
+async function analyze(request, config, outputDir, signal, emitProgress) {
+  const { input } = request,
+    { fps, frameCount } = input.analysis;
+  const ort = require(config.ortModule);
+  let width, height;
+  const scratch = await fs.mkdtemp(path.join(outputDir, "detect-"));
+  try {
+    return await analyzeFaces(input, {
+      signal,
+      progress: (completed) =>
+        emitProgress({ step: "faces.analyze", completed, total: frameCount }),
+      async detect(sourceRange) {
+        const req = {
+          ...request,
+          task: "faces.detect",
+          input: {
+            source: input.source,
+            sourceRange,
+            denseFaces: true,
+            scoreThreshold: 0.4,
+            sampleEverySeconds: 1 / (2 * fps),
+          },
+        };
+        const video = await probeVideo(config, req, signal, {
+          cacheHits: 0,
+          toolCalls: 0,
+          toolMilliseconds: 0,
+        });
+        ({ width, height } = video);
+        await runFaces({
+          request: req,
+          config,
+          outputDir: scratch,
+          ort,
+          video,
+          signal,
+          emitProgress: () => {},
+          frames: () =>
+            decodeFrames(config, req, video, signal, () => {}, {
+              decoderWaitMs: 0,
+              decodedFrames: 0,
+            }),
+        });
+        return JSON.parse(
+          await fs.readFile(path.join(scratch, "faces.json"), "utf8"),
+        );
+      },
+      async pictureAt(frame) {
+        const { stdout } = await run(
+          config.tools.ffmpeg,
+          [
+            "-nostdin",
+            "-loglevel",
+            "error",
+            "-ss",
+            String(input.sourceRange.startSeconds + frame / fps),
+            "-i",
+            input.source.path,
+            "-map",
+            "0:v:0",
+            "-frames:v",
+            "1",
+            "-vf",
+            "scale=" + width + ":" + height,
+            "-pix_fmt",
+            "rgb24",
+            "-f",
+            "rawvideo",
+            "pipe:1",
+          ],
+          { signal, encoding: "buffer", maxBuffer: width * height * 3 + 65536 },
+        );
+        return stdout.length === width * height * 3
+          ? portraitFrame(stdout, width, height, portraitPng)
+          : null;
+      },
+      track: async ({ startSeconds, ...tracking }) =>
+        trackRegion(
+          { source: input.source, sourceRange: { startSeconds }, tracking },
+          config.tools.ffmpeg,
+          signal,
+          () => {},
+        ).catch((error) => {
+          signal.throwIfAborted();
+          return null;
+        }),
+    });
+  } finally {
+    await fs.rm(scratch, { recursive: true, force: true });
+  }
+}
+module.exports = { analyze };
