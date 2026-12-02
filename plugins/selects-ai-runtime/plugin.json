@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "selects-ai-runtime",
-  "version": "0.1.0-alpha.9",
+  "version": "0.1.0-alpha.10",
   "name": "Selects AI Runtime PoC",
   "summary": "Shared external YuNet, RVM and experimental Light-ASD runtime with verified native dependencies.",
   "status": "experimental",
@@ -122,7 +122,11 @@
     "lib/stage-timings.cjs",
     "tests/stage-timings.test.cjs",
     "lib/tool-timings.cjs",
-    "tests/tool-timings.test.cjs"
+    "tests/tool-timings.test.cjs",
+    "licenses/OpenCV-LICENSE.txt",
+    "native/bin/face_coverage",
+    "native/bin/selects-csrt",
+    "native/bin/selects-csrt.exe"
   ],
   "runtime": "runtime.json",
   "webRuntime": "web/runtime.mjs"
