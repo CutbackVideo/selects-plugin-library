@@ -53,3 +53,26 @@ test("irregular or incomplete timestamps use the original decoder", () => {
     );
   }
 });
+
+test("compressed tracking frames preserve pixels across pipe chunks and reverse reads", async () => {
+  const { readTrackingBlock } = require("../lib/tracking-frame-block.cjs");
+  const stride = 513,
+    pixels = Buffer.from(
+      Array.from({ length: stride * 3 }, (_, i) => (i * 37) % 251),
+    );
+  const chunks = [
+    pixels.subarray(0, 311),
+    pixels.subarray(311, 1041),
+    pixels.subarray(1041),
+  ];
+  const block = await readTrackingBlock(chunks, 3, stride, true);
+  for (const i of [2, 0, 1])
+    assert.deepEqual(
+      await block.frame(i),
+      pixels.subarray(i * stride, (i + 1) * stride),
+    );
+  await assert.rejects(
+    readTrackingBlock(chunks, 4, stride, true),
+    /Incomplete/,
+  );
+});
