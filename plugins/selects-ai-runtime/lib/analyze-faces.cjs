@@ -75,8 +75,15 @@ async function analyzeFaces(
       )
         cursor++;
       const sample = data.samples[cursor];
-      if (Math.abs(sample.sourceTimeSeconds - time) > 1.5 / fps)
-        throw Error("Missing source frame in face analysis");
+      if (Math.abs(sample.sourceTimeSeconds - time) > 1.5 / fps) {
+        // A VFR source keeps its preceding picture on screen until the next
+        // PTS. Only extend a detection between consecutive decoded pictures.
+        const next = data.samples[cursor + 1];
+        const held = Number.isSafeInteger(sample.index) &&
+          next?.index === sample.index + 1 &&
+          sample.sourceTimeSeconds <= time && time < next.sourceTimeSeconds;
+        if (!held) throw Error("Missing source frame in face analysis");
+      }
       samples.push(sample.faces);
       supplemental.push(sample.coverage ?? []);
       times.push(sample.sourceTimeSeconds);
