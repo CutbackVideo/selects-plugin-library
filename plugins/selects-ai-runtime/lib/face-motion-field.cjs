@@ -83,7 +83,7 @@ function faceMotionField(input, ffmpeg, scratch, signal) {
     return entry;
   }
   async function follow(startSeconds, request) {
-    if (request.fps !== fps || request.frameCount < 2 || request.frameCount > Math.ceil(5*fps)) return;
+    if (request.fps !== fps || request.frameCount < 2 || request.frameCount > Math.ceil(15 * fps)) return;
     const editFrame = (startSeconds-input.sourceRange.startSeconds)*fps;
     const origin = Math.round(editFrame), count = request.frameCount;
     if (Math.abs(editFrame - origin) > 1e-5 || origin < 0 || origin + count > frameCount) return;
@@ -96,6 +96,10 @@ function faceMotionField(input, ffmpeg, scratch, signal) {
     const {width, height, cols, rows} = field;
     const {x, y, width:bw, height:bh} = request.region;
     let left = x, top = y, uncertain = 0;
+    // A long request can have a short burst of unreliable flow even when the
+    // whole-request average looks safe. Return to NanoTrack for that request.
+    const recent = count > 5 * fps ? new Uint8Array(Math.max(3, Math.ceil(fps))) : undefined;
+    let recentUncertain = 0;
     const offsets = [0,0,0,0];
     for (let i = 1; i < count; i++) {
       signal.throwIfAborted();
@@ -114,8 +118,15 @@ function faceMotionField(input, ffmpeg, scratch, signal) {
         cycle.push(Math.hypot(vx+back.readInt16LE(undo)/16,vy+back.readInt16LE(undo+2)/16));
       }
       dx.sort((a,b)=>a-b); dy.sort((a,b)=>a-b);cycle.sort((a,b)=>a-b);
-      if (dx[7]-dx[1] > bw*0.30 || dy[7]-dy[1] > bh*0.30 ||
-          cycle[4] > Math.max(1.5,.15*Math.min(bw*width,bh*height))) uncertain++;
+      const unreliable = dx[7] - dx[1] > bw * 0.30 || dy[7] - dy[1] > bh * 0.30 ||
+        cycle[4] > Math.max(1.5, 0.15 * Math.min(bw * width, bh * height));
+      if (unreliable) uncertain++;
+      if (recent) {
+        const slot = i % recent.length;
+        recentUncertain += Number(unreliable) - recent[slot];
+        recent[slot] = Number(unreliable);
+        if (recentUncertain > Math.max(2, 0.24 * recent.length)) return;
+      }
       if (uncertain > Math.max(1,count*0.12)) return;
       left = Math.min(1-bw,Math.max(0,left+dx[4]));
       top = Math.min(1-bh,Math.max(0,top+dy[4]));

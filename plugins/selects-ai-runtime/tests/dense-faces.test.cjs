@@ -152,3 +152,23 @@ test('interpolates only mutually matched face measurements and preserves supplem
   assert.equal(rows[1].coverageOnly,true);
   assert.equal(interpolateFaces([primary,{...primary,box:[.11,.1,.31,.4]}],[moved],.5).length,1);
 });
+
+test('adaptive sampling measures changing interiors and preserves source times and cut boundaries', async () => {
+  const { adaptiveSamples } = require('../lib/native-face-window.cjs');
+  const face = { box: [.1,.1,.3,.3], score: .9, coverageOnly: false, landmarks: [] };
+  async function sample(counts, cut) {
+    const measured = [];
+    const { samples, consume } = adaptiveSamples(async index => {
+      measured.push(index);
+      return counts[index] ? [face] : [];
+    }, f => f, (a, b) => a < cut && b >= cut);
+    for (let i = 0; i < counts.length; i++) {
+      await consume({ index: i, sourceTimeSeconds: i / 30, rgb: i }, i === counts.length - 1);
+    }
+    assert.deepEqual(samples.map(s => s.sourceTimeSeconds), counts.map((_, i) => i / 30));
+    return { measured, counts: samples.map(s => s.faces.length) };
+  }
+  assert.deepEqual(await sample([1,1,1,1,1,1], Infinity), { measured: [0,4,5], counts: [1,1,1,1,1,1] });
+  assert.deepEqual(await sample([1,1,1,0,0], Infinity), { measured: [0,4,2], counts: [1,1,1,0,0] });
+  assert.deepEqual(await sample([1,1,0,1,1], 2/30), { measured: [0,2,1,4,3], counts: [1,1,0,1,1] });
+});

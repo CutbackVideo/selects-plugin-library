@@ -82,6 +82,57 @@ function openWorker(size, model, signal) {
   };
 }
 
+// Keep the requested sample clock. Measure the ends of a short span and
+// measure its middle too when two real detections disagree about the faces.
+function adaptiveSamples(detect, display, cutBetween) {
+  const samples = [];
+  const interior = [];
+  let previous;
+
+  async function measure({ sample, rgb }) {
+    const faces = await detect(rgb);
+    sample.faces = faces.map(display);
+    return { time: sample.sourceTimeSeconds, faces };
+  }
+
+  function fill(left, right, pictures) {
+    const duration = right.time - left.time;
+    if (duration <= 0 || duration > 0.251 || cutBetween(left.time, right.time)) return;
+    for (const { sample } of pictures) {
+      const weight = (sample.sourceTimeSeconds - left.time) / duration;
+      sample.faces = interpolateFaces(left.faces, right.faces, weight).map(display);
+    }
+  }
+
+  async function consume({ index, sourceTimeSeconds, rgb }, terminal) {
+    const sample = { index, sourceTimeSeconds, faces: [] };
+    samples.push(sample);
+    const picture = { sample, rgb };
+    const crossesCut = previous && cutBetween(previous.time, sourceTimeSeconds);
+    // At most five interior RGB pictures, including on irregular source clocks.
+    if (previous && !terminal && !crossesCut && interior.length < 5 &&
+        sourceTimeSeconds - previous.time < 0.124) {
+      interior.push(picture);
+      return;
+    }
+    const current = await measure(picture);
+    if (previous && interior.length) {
+      const associated = crossesCut ? [] : interpolateFaces(previous.faces, current.faces, 0.5);
+      if (crossesCut || associated.length !== previous.faces.length || associated.length !== current.faces.length) {
+        const middle = Math.floor(interior.length / 2);
+        const midpoint = await measure(interior[middle]);
+        fill(previous, midpoint, interior.slice(0, middle));
+        fill(midpoint, current, interior.slice(middle + 1));
+      } else {
+        fill(previous, current, interior);
+      }
+    }
+    interior.length = 0;
+    previous = current;
+  }
+  return { samples, consume };
+}
+
 function nativeFaceWindows(input, config, shots, signal) {
   let worker, size, unavailable = false;
   const frameOf = time => Math.ceil((time - input.sourceRange.startSeconds - 1e-6) * input.analysis.fps);
@@ -102,23 +153,10 @@ function nativeFaceWindows(input, config, shots, signal) {
       worker = openWorker(size, await model(), signal);
     }
     const selected = sampleSelector(faceParameters(request));
-    const samples = [], pending = [];
-    let last;
-    async function consume(frame, terminal) {
-      const { index, sourceTimeSeconds: time, rgb } = frame;
-      const sample = { index, sourceTimeSeconds: time, faces: [] };
-      const i = samples.push(sample) - 1;
-      if (i % 2 && !terminal && last && !cutBetween(last.time, time)) return;
-      const faces = await worker.detect(rgb, width, height);
-      sample.faces = faces.map(f => displayFace(f, width, height));
-      if (last && !cutBetween(last.time, time) && time > last.time && time - last.time <= .25) {
-        for (let j = last.index + 1; j < i; j++) {
-          const weight = (samples[j].sourceTimeSeconds - last.time) / (time - last.time);
-          samples[j].faces = interpolateFaces(last.faces, faces, weight).map(f => displayFace(f, width, height));
-        }
-      }
-      last = { index: i, faces, time };
-    }
+    const pending = [];
+    const { samples, consume } = adaptiveSamples(
+      rgb => worker.detect(rgb, width, height), face => displayFace(face, width, height), cutBetween,
+    );
     for await (const picture of decodeFrames(config, request, video, signal, () => {}, {
       decoderWaitMs: 0, decodedFrames: 0,
     }, { outputSize: size })) {
@@ -148,4 +186,4 @@ function nativeFaceWindows(input, config, shots, signal) {
     async close() { await worker?.close(); },
   };
 }
-module.exports = { nativeFaceWindows, interpolateFaces };
+module.exports = { nativeFaceWindows, interpolateFaces, adaptiveSamples };
