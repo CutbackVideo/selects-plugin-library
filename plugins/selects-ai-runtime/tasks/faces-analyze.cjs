@@ -110,7 +110,7 @@ async function analyze(request, config, outputDir, signal, emitProgress) {
     });
     return await analyzeFaces(input, {
       embed: (pixels) => faceEmbedding(ort, recognizer, pixels),
-      parallelTracking: process.platform === "win32",
+      parallelTracking: true,
       signal,
       progress: (completed) =>
         emitProgress({ step: "faces.analyze", completed, total: frameCount }),
