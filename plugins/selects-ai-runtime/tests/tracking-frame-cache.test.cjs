@@ -104,3 +104,97 @@ test("compressed tracking frames preserve pixels across pipe chunks and reverse 
     for await (const frame of splitTrackingFrames(chunks, 4, stride)) void frame;
   }, /Incomplete/);
 });
+
+test("disk-backed recovery shares forward and reverse reads across block boundaries", async (t) => {
+  const { execFile } = require("node:child_process");
+  const { promisify } = require("node:util");
+  const fs = require("node:fs/promises");
+  const path = require("node:path");
+  const { tmpdir } = require("node:os");
+  const { createHash } = require("node:crypto");
+  const { trackingFrameFile } = require("../lib/tracking-frame-file.cjs");
+  const run = promisify(execFile);
+  const ffmpeg = process.env.FFMPEG ?? "ffmpeg";
+  try {
+    await run(ffmpeg, ["-version"]);
+  } catch (error) {
+    if (error.code === "ENOENT") return t.skip("FFmpeg is unavailable");
+    throw error;
+  }
+  const dir = await fs.mkdtemp(path.join(tmpdir(), "recovery-pixels-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const source = { path: path.join(dir, "pictures.mp4") };
+  const fps = 24000 / 1001,
+    width = 960,
+    height = 540,
+    frameCount = 120;
+  await run(ffmpeg, [
+    "-v",
+    "error",
+    "-f",
+    "lavfi",
+    "-i",
+    "testsrc2=size=960x540:rate=24000/1001",
+    "-frames:v",
+    String(frameCount),
+    "-c:v",
+    "mpeg4",
+    "-q:v",
+    "9",
+    source.path,
+  ]);
+  const cache = trackingFrameFile(
+    { source, analysis: { fps, frameCount } },
+    ffmpeg,
+    dir,
+    new AbortController().signal,
+  );
+  cache.prepare({ width, height });
+  const first = 18,
+    count = 7,
+    startSeconds = first / fps;
+  const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
+  const stride = width * height * 3;
+  const { stdout } = await run(
+    ffmpeg,
+    [
+      "-v",
+      "error",
+      "-i",
+      source.path,
+      "-vf",
+      `setpts=PTS-${startSeconds}/TB,fps=${fps}:start_time=0:round=up,scale=960:540:flags=bilinear`,
+      "-frames:v",
+      String(count),
+      "-pix_fmt",
+      "bgr24",
+      "-f",
+      "rawvideo",
+      "pipe:1",
+    ],
+    { encoding: "buffer", maxBuffer: stride * (count + 1) },
+  );
+  const direct = Array.from({ length: count }, (_, i) =>
+    hash(stdout.subarray(i * stride, (i + 1) * stride)),
+  );
+  async function read(reverse) {
+    const result = [];
+    for await (const bytes of cache.frames(
+      { startSeconds, fps, frameCount: count, reverse },
+      width,
+      height,
+      undefined,
+      () => assert.fail("unexpected fallback"),
+    ))
+      result.push(hash(bytes));
+    return result;
+  }
+  const [forward, backward] = await Promise.all([read(false), read(true)]);
+  assert.deepEqual(forward, direct);
+  assert.deepEqual(backward, [...direct].reverse());
+  await cache.finished();
+  assert.equal(
+    (await fs.readdir(dir)).filter((f) => f.endsWith(".bgr")).length,
+    2,
+  );
+});
