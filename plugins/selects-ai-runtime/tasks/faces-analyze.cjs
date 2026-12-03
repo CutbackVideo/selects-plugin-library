@@ -39,6 +39,15 @@ function portraitPng(rgb) {
     ]).toString("base64")
   );
 }
+// FFmpeg stores individual seek times in microseconds. When the source tick is
+// coarser, frame / fps rounds back to the same integer PTS as the window read.
+// The caller also verifies every timestamp against the requested editing clock.
+function exactPortraitClock(video, fps) {
+  if (!video || video.rotation !== 0) return false;
+  const [tick, rate] = video.timeBase.split("/").map(Number);
+  const [num, den] = (video.averageFrameRate ?? "").split("/").map(Number);
+  return tick / rate > 2e-6 && num / den === fps;
+}
 async function analyze(request, config, outputDir, signal, emitProgress) {
   const { input } = request,
     { fps, frameCount } = input.analysis;
@@ -87,7 +96,11 @@ async function analyze(request, config, outputDir, signal, emitProgress) {
           ? frameFile.frames(r, w, h, decode, cache.frames)
           : cache.frames(r, w, h, decode)
     : cache.frames;
-  const pool = nanoTrackPool(signal);
+  const pool = nanoTrackPool(
+    signal,
+    frameFile &&
+      ((r, w, h) => cache.frameAligned && frameFile.indexFor(r, w, h)),
+  );
   let recognizer;
   try {
     recognizer = await createVerifiedModelSession(ort, config.models.sface, {
@@ -118,7 +131,8 @@ async function analyze(request, config, outputDir, signal, emitProgress) {
           toolCalls: 0,
           toolMilliseconds: 0,
         });
-        cache.observe(video);
+        const contiguous = cache.observe(video);
+        if (contiguous && !windows.length) frameFile?.prefetch(video);
         windows.push({ req, video });
         ({ width, height } = video);
         await runFaces({
@@ -130,10 +144,18 @@ async function analyze(request, config, outputDir, signal, emitProgress) {
           signal,
           emitProgress: () => {},
           frames: () =>
-            decodeFrames(config, req, video, signal, () => {}, {
-              decoderWaitMs: 0,
-              decodedFrames: 0,
-            }),
+            decodeFrames(
+              config,
+              req,
+              video,
+              signal,
+              () => {},
+              {
+                decoderWaitMs: 0,
+                decodedFrames: 0,
+              },
+              { reuseFrameBuffer: process.platform === "win32" },
+            ),
         });
         return JSON.parse(
           await fs.readFile(path.join(scratch, "faces.json"), "utf8"),
@@ -142,8 +164,14 @@ async function analyze(request, config, outputDir, signal, emitProgress) {
       async *readPictures(frames) {
         if (cache.frameAligned && frames.length)
           frameFile?.prepare(windows[0].video);
-        // Portraits keep their original frame-selection path for fractional rates.
-        if (!cache.frameAligned || !Number.isInteger(fps)) {
+        if (
+          !cache.frameAligned ||
+          (!Number.isInteger(fps) &&
+            !(
+              process.platform === "win32" &&
+              exactPortraitClock(windows[0]?.video, fps)
+            ))
+        ) {
           for (const frame of frames) yield [frame, await pictureAt(frame)];
           return;
         }
@@ -194,10 +222,15 @@ async function analyze(request, config, outputDir, signal, emitProgress) {
         }),
     });
   } finally {
-    await pool.close();
-    await recognizer?.release();
-    await frameFile?.finished();
-    await fs.rm(scratch, { recursive: true, force: true });
+    try {
+      await Promise.all([pool.close(), frameFile?.close()]);
+    } finally {
+      try {
+        await recognizer?.release();
+      } finally {
+        await fs.rm(scratch, { recursive: true, force: true });
+      }
+    }
   }
 }
 module.exports = { analyze };

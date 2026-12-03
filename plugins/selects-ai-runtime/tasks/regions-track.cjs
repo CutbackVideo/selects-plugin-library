@@ -151,12 +151,12 @@ async function track(ffmpeg, r, signal, progress, cachedFrames, pool) {
       signal,
     );
   }
-  const offsets = [],
-    uncertain = [],
-    review = [];
-  let previous = [0, 0, 0, 0],
-    lastObserved = -1;
   async function readBoxes(lines) {
+    const offsets = [],
+      uncertain = [],
+      review = [];
+    let previous = [0, 0, 0, 0],
+      lastObserved = -1;
     for await (const line of lines) {
       const i = offsets.length / 4;
       if (i >= r.frameCount) throw Error("Unexpected tracking frame");
@@ -196,6 +196,7 @@ async function track(ffmpeg, r, signal, progress, cachedFrames, pool) {
       pixels,
       readBoxes,
       () => controller.abort(),
+      r,
     );
   }
   const tracker = startWorker(x, y, w, h, r.frameCount);

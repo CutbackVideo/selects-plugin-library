@@ -9,7 +9,56 @@ const { trackingFrameSize } = require("./tracking-frame-size.cjs");
 function trackingFrameFile(input, ffmpeg, directory, signal) {
   const { fps, frameCount } = input.analysis;
   const blocks = new Map();
+  const writers = new AbortController();
+  const writeSignal = AbortSignal.any([signal, writers.signal]);
   let width, height, stride, blockFrames, slots;
+
+  let fullFileReady;
+  const fullFile = path.join(directory, "source.bgr");
+
+  // Decode once to temporary storage. A worker can seek directly to any
+  // verified CFR frame without copying BGR through two Windows pipes.
+  function prefetch(video) {
+    if (fullFileReady) return;
+    const size = trackingFrameSize(video.width, video.height, {
+      width: 1,
+      height: 1,
+    });
+    const bytes = size.width * size.height * 3 * frameCount;
+    fullFileReady = (async () => {
+      if (
+        input.sourceRange.startSeconds !== 0 ||
+        video.timestampOriginPts !== 0 ||
+        video.formatStartTime !== 0 ||
+        bytes > 6 * 1024 ** 3
+      )
+        return false;
+      const disk = await fs.statfs(directory);
+      if (disk.bavail * disk.bsize < Math.max(bytes * 8, bytes + 2 * 1024 ** 3))
+        return false;
+      return write(fullFile, 0, frameCount, size.width, size.height);
+    })().catch(() => false);
+  }
+
+  async function indexFor(request, w, h) {
+    const first = Math.round(request.startSeconds * fps);
+    if (
+      !blockFrames ||
+      w !== width ||
+      h !== height ||
+      request.fps !== fps ||
+      first < 0 ||
+      Math.abs(request.startSeconds * fps - first) > 1e-7 ||
+      first + request.frameCount > frameCount ||
+      !(await fullFileReady)
+    )
+      return;
+    return {
+      filename: fullFile,
+      first: request.reverse ? first + request.frameCount - 1 : first,
+      step: request.reverse ? -1 : 1,
+    };
+  }
 
   function prepare(video) {
     if (blockFrames) return;
@@ -23,7 +72,7 @@ function trackingFrameFile(input, ffmpeg, directory, signal) {
       slots = 1;
       // Preserve the eager short-landscape path. Other shapes start decoding
       // only when recovery actually asks for pixels.
-      if (video.width >= 960 && video.width >= video.height) {
+      if (!fullFileReady && video.width >= 960 && video.width >= video.height) {
         const block = acquire(0);
         block.users--;
       }
@@ -36,7 +85,7 @@ function trackingFrameFile(input, ffmpeg, directory, signal) {
     }
   }
 
-  async function write(file, first, count) {
+  async function write(file, first, count, w = width, h = height) {
     const start = first / fps;
     const seek = Math.max(0, Math.floor(start) - 1);
     try {
@@ -61,7 +110,7 @@ function trackingFrameFile(input, ffmpeg, directory, signal) {
           "-sn",
           "-dn",
           "-vf",
-          `setpts=PTS-${start - seek}/TB,fps=${fps}:start_time=0:round=up,scale=${width}:${height}:flags=bilinear`,
+          `setpts=PTS-${start - seek}/TB,fps=${fps}:start_time=0:round=up,scale=${w}:${h}:flags=bilinear`,
           "-frames:v",
           String(count),
           "-pix_fmt",
@@ -70,9 +119,9 @@ function trackingFrameFile(input, ffmpeg, directory, signal) {
           "rawvideo",
           file,
         ],
-        { signal, limit: 65536 },
+        { signal: writeSignal, limit: 65536 },
       );
-      return (await fs.stat(file)).size === stride * count;
+      return (await fs.stat(file)).size === w * h * 3 * count;
     } catch {
       return false;
     }
@@ -170,10 +219,22 @@ function trackingFrameFile(input, ffmpeg, directory, signal) {
     }
     return read();
   }
+  function finished() {
+    return Promise.all([
+      fullFileReady,
+      ...[...blocks.values()].map((b) => b.ready),
+    ]);
+  }
   return {
+    prefetch,
+    indexFor,
     prepare,
     frames,
-    finished: () => Promise.all([...blocks.values()].map((b) => b.ready)),
+    finished,
+    close() {
+      writers.abort();
+      return finished();
+    },
   };
 }
 module.exports = { trackingFrameFile };

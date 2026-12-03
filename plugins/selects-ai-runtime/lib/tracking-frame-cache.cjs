@@ -23,7 +23,7 @@ function trackingFrameCache(input, signal) {
       den / frameDuration !== fps
     ) {
       verified = -Infinity;
-      return;
+      return false;
     }
     let previous;
     for (const pts of video.framePts) {
@@ -35,11 +35,12 @@ function trackingFrameCache(input, signal) {
         (previous !== undefined && frame !== previous + 1)
       ) {
         verified = -Infinity;
-        return;
+        return false;
       }
       previous = frame;
       if (frame === verified) verified++;
     }
+    return verified > 0;
   }
 
   const cached = new Map();

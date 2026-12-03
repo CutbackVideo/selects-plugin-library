@@ -68,3 +68,38 @@ test("a short frame stream drops the worker before the next trajectory", { skip:
     await pool.close();
   }
 });
+
+test("Windows indexed trajectories match forward, reverse and partial-file retry", {
+  skip: process.platform !== "win32" || !bundled,
+}, async (t) => {
+  const fs = require("node:fs/promises");
+  const os = require("node:os");
+  const path = require("node:path");
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "nanotrack-"));
+  const filename = path.join(dir, "frames-\u00e9.bgr");
+  const args = [128, 128, 25, 25, 40, 45, 6];
+  const pixels = [...makeFrames(args)];
+  await fs.writeFile(filename, Buffer.concat(pixels));
+  const { signal } = new AbortController();
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  for (const [first, step, file] of [[0, 1, filename], [5, -1, filename], [0, 1, filename + ".short"]]) {
+    const ordered = step === 1 ? pixels : [...pixels].reverse();
+    const truncated = file !== filename;
+    if (truncated) await fs.writeFile(file, pixels[0]);
+    const plain = nanoTrackPool(signal);
+    const indexed = nanoTrackPool(signal, () => ({ filename: file, first, step }));
+    let replayed = false;
+    function* fallback() {
+      replayed = true;
+      yield* ordered;
+    }
+    try {
+      const expected = await plain.track(args, ordered, readBoxes, () => {});
+      const actual = await indexed.track(args, fallback(), readBoxes, () => {});
+      assert.deepEqual(actual, expected);
+      assert.equal(replayed, truncated);
+    } finally {
+      await Promise.all([plain.close(), indexed.close()]);
+    }
+  }
+});
