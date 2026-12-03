@@ -6,17 +6,23 @@ const {
   unpackTrackingFrame,
 } = require("./tracking-frame-block.cjs");
 
-// Cache pixels only after verifying consecutive, zero-origin CFR samples.
-function trackingFrameCache(input, signal) {
+// Frame PTS from probeVideo are relative to the first displayed picture.
+function trackingFrameCache(input, signal, allowContainerOffset = false) {
   const { fps, frameCount } = input.analysis;
   let verified = 0;
   function observe(video) {
     const [num, den] = video.timeBase.split("/").map(Number);
     const ticksPerFrame = Math.round(den / (num * fps));
     const frameDuration = num * ticksPerFrame;
+    const alignedOrigin =
+      (video.timestampOriginPts === 0 && video.formatStartTime === 0) ||
+      (allowContainerOffset &&
+        video.rotation === 0 &&
+        Number.isSafeInteger(video.timestampOriginPts) &&
+        video.timestampOriginPts > 0 &&
+        Math.abs(video.timestampOriginPts * num / den - video.formatStartTime) < 1e-7);
     if (
-      video.timestampOriginPts !== 0 ||
-      video.formatStartTime !== 0 ||
+      !alignedOrigin ||
       input.sourceRange.startSeconds !== 0 ||
       !Number.isSafeInteger(frameDuration) ||
       frameDuration < 1 ||

@@ -68,6 +68,24 @@ test("fractional rates reuse frames only with exact constant PTS spacing", async
   }
 });
 
+test("container offsets require an aligned video clock and an explicit opt-in", () => {
+  const video = {
+    rotation: 0, timestampOriginPts: 48, formatStartTime: 2,
+    timeBase: "1/24", framePts: frames,
+  };
+  const input = { analysis: { fps: 24, frameCount: 24 }, sourceRange: { startSeconds: 0 } };
+  function aligned(changes, allowOffset = true) {
+    const cache = trackingFrameCache(input, new AbortController().signal, allowOffset);
+    cache.observe({ ...video, ...changes });
+    return cache.frameAligned;
+  }
+  assert.equal(aligned({}), true);
+  assert.equal(aligned({}, false), false);
+  assert.equal(aligned({ formatStartTime: 1.99 }), false);
+  assert.equal(aligned({ rotation: 90 }), false);
+  assert.equal(aligned({ framePts: frames.filter(frame => frame !== 5) }), false);
+});
+
 test("irregular or incomplete timestamps use the original decoder", () => {
   for (const pts of [
     frames.slice(1),

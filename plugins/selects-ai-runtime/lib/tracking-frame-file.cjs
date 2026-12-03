@@ -4,7 +4,7 @@ const fs = require("node:fs/promises");
 const path = require("node:path");
 const { trackingFrameSize } = require("./tracking-frame-size.cjs");
 
-// The caller verifies zero-origin CFR before enabling indexed reads. Write BGR
+// The caller verifies source-relative CFR before enabling indexed reads. Write BGR
 // directly to disk so workers share the decode without retaining video in RAM.
 function trackingFrameFile(input, ffmpeg, directory, signal) {
   const { fps, frameCount } = input.analysis;
@@ -26,15 +26,10 @@ function trackingFrameFile(input, ffmpeg, directory, signal) {
     });
     const bytes = size.width * size.height * 3 * frameCount;
     fullFileReady = (async () => {
-      if (
-        input.sourceRange.startSeconds !== 0 ||
-        video.timestampOriginPts !== 0 ||
-        video.formatStartTime !== 0 ||
-        bytes > 6 * 1024 ** 3
-      )
+      if (input.sourceRange.startSeconds !== 0 || bytes > 16 * 1024 ** 3)
         return false;
       const disk = await fs.statfs(directory);
-      if (disk.bavail * disk.bsize < Math.max(bytes * 8, bytes + 2 * 1024 ** 3))
+      if (disk.bavail * disk.bsize < bytes + 8 * 1024 ** 3)
         return false;
       return write(fullFile, 0, frameCount, size.width, size.height);
     })().catch(() => false);

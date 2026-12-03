@@ -52,7 +52,7 @@ async function analyze(request, config, outputDir, signal, emitProgress) {
   const { input } = request,
     { fps, frameCount } = input.analysis;
   const ort = require(config.ortModule);
-  const cache = trackingFrameCache(input, signal);
+  const cache = trackingFrameCache(input, signal, process.platform === "win32");
   const windows = [];
   let width, height;
   async function pictureAt(frame) {
