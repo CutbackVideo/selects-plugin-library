@@ -82,6 +82,23 @@ test('shot detection ignores overlap, brightness flashes and local occlusion on 
   assert.deepEqual(starts,[5]);
 });
 
+test('recognizes a widespread color cut at its original editing frame', () => {
+  const { shotBoundaries } = require('../lib/shot-boundaries.cjs');
+  const { observe, starts } = shotBoundaries(4, 24, 12);
+  const red = Buffer.alloc(64 * 36 * 3);
+  const blue = Buffer.alloc(red.length);
+  for (let i = 0; i < red.length; i += 3) {
+    red[i] = 160;
+    blue[i + 2] = 160;
+  }
+  for (let i = 0; i < 10; i++) {
+    const frame = i < 5 ? red : blue;
+    observe(frame, 64, 36, 4 + i / 24);
+    observe(frame, 64, 36, 4 + i / 24);
+  }
+  assert.deepEqual(starts, [5]);
+});
+
 test('same-position faces in different shots require independent portrait evidence', async () => {
   const { analyzeFaces } = require('../lib/analyze-faces.cjs');
   const fps=24, frameCount=24, startSeconds=.25;
