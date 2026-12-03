@@ -171,7 +171,7 @@ async function recoverFaceTrackStarts(
   for (const { first, boxes } of tracks) {
     for (let i = first; i < first + boxes.length; i++) counts[i]++;
   }
-  const limit = faceTargetLaneLimit(sourceTimes.length);
+  const limit = faceTargetLaneLimit(source.clipFrameCount ?? sourceTimes.length);
   return tracks.map((track) => {
     const recoveredPrefix = recovered.get(track);
     return recoveredPrefix && reservePrefix(recoveredPrefix, counts, limit)

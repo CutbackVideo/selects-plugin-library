@@ -54,6 +54,7 @@ async function analyze(request, config, outputDir, signal, emitProgress) {
   const ort = require(config.ortModule);
   const cache = trackingFrameCache(input, signal, process.platform === "win32");
   const windows = [];
+  const shots = require("../lib/shot-boundaries.cjs").shotBoundaries(input.sourceRange.startSeconds, fps, frameCount);
   let width, height;
   async function pictureAt(frame) {
     const { stdout } = await run(
@@ -111,6 +112,7 @@ async function analyze(request, config, outputDir, signal, emitProgress) {
     return await analyzeFaces(input, {
       embed: (pixels) => faceEmbedding(ort, recognizer, pixels),
       parallelTracking: true,
+      shotStarts: shots.starts,
       signal,
       progress: (completed) =>
         emitProgress({ step: "faces.analyze", completed, total: frameCount }),
@@ -143,8 +145,8 @@ async function analyze(request, config, outputDir, signal, emitProgress) {
           video,
           signal,
           emitProgress: () => {},
-          frames: () =>
-            decodeFrames(
+          frames: async function* () {
+            for await (const frame of decodeFrames(
               config,
               req,
               video,
@@ -155,7 +157,11 @@ async function analyze(request, config, outputDir, signal, emitProgress) {
                 decodedFrames: 0,
               },
               { reuseFrameBuffer: process.platform === "win32" },
-            ),
+            )) {
+              shots.observe(frame.rgb, width, height, frame.sourceTimeSeconds);
+              yield frame;
+            }
+          },
         });
         return JSON.parse(
           await fs.readFile(path.join(scratch, "faces.json"), "utf8"),

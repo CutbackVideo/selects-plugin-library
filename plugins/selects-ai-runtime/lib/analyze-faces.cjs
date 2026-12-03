@@ -1,16 +1,9 @@
 "use strict";
-const {
-  normalizeFaceSamples,
-  groupFaceAppearances,
-} = require("./face-appearances.cjs");
-const { groupFacePortraits } = require("./group-face-portraits.cjs");
-const { recoverClipFaceCoverage } = require("./recover-clip-face-coverage.cjs");
-const { independentFaceCoverage } = require("./independent-face-coverage.cjs");
-const { recoverUpperBodyGaps } = require("./recover-upper-body-gaps.cjs");
-const { FACE_DETECTION_VERSION } = require("./clip-face-analysis.cjs");
+const { normalizeFaceSamples } = require("./face-appearances.cjs");
+const { analyzeFaceShots } = require("./analyze-face-shots.cjs");
 
 // A clip is sampled on the editing frame clock. Detection windows may overlap
-// by a source frame; portrait grouping and motion recovery see one continuous clip.
+// by a source frame. The editing clock owns both observation and shot indices.
 async function analyzeFaces(
   input,
   {
@@ -25,6 +18,7 @@ async function analyzeFaces(
     },
     track,
     parallelTracking = false,
+    shotStarts = [],
     progress,
     signal,
   },
@@ -91,52 +85,8 @@ async function analyzeFaces(
     await progress(first + count);
   }
   const observations = normalizeFaceSamples(samples, width, height);
-  const appearances = groupFaceAppearances(observations, times);
-  const confirmsIdentity = await groupFacePortraits(
-    readPictures,
-    appearances,
-    samples,
-    width,
-    height,
-    signal,
-    times,
-    embed,
-  );
-  const source = {
-    startSeconds: start,
-    parallelTracking,
-    fps,
-    displayWidth: width,
-    displayHeight: height,
-  };
-  const recovered = await recoverClipFaceCoverage(
-    { appearances, observations, sourceTimes: times, source, confirmsIdentity },
-    track,
-    signal,
-  );
-  const coverage = independentFaceCoverage(supplemental, observations, times);
-  const analysis = {
-    detectorVersion: FACE_DETECTION_VERSION,
-    detectorModel: model,
-    fps,
-    frames: frameCount,
-    ...recovered,
-    observedFaceBoxes: observations.map((row) => row.map(({ box }) => box)),
-    ...(coverage.length && { independentCoverage: coverage }),
-  };
-  const gaps = await recoverUpperBodyGaps(
-    analysis,
-    times,
-    observations,
-    source,
-    track,
-    signal,
-  );
-  if (gaps.length) analysis.upperBodyGaps = gaps;
-  require("./match-face-subjects.cjs").matchFaceSubjects(
-    analysis.appearances,
-    input.analysis.references ?? [],
-  );
-  return analysis;
+  return analyzeFaceShots(input, {
+    samples, observations, supplemental, times, width, height, model, starts: shotStarts,
+  }, { readPictures, embed, track, parallelTracking, signal });
 }
 module.exports = { analyzeFaces };

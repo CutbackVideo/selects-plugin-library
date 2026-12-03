@@ -35,8 +35,8 @@ function protectUnassignedFaces(samples, sourceTimes, observed) {
     });
   });
 }
-function packFaceCoverage(frames, appearances, protection) {
-  const remaining = Array(frames).fill(faceTargetLaneLimit(frames));
+function packFaceCoverage(frames, appearances, protection, clipFrames = frames) {
+  const remaining = Array(frames).fill(faceTargetLaneLimit(clipFrames));
   for (const { first, boxes } of appearances)
     boxes.forEach((_, i) => remaining[first + i]--);
   const byFrame = Array.from({ length: frames }, () => []);
