@@ -73,7 +73,7 @@ const ORT_DIST = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${runtimeAssets.O
 // The single-file WASM build embeds its Emscripten glue, so only the module and
 // its WebAssembly binary are fetched. Both match the npm registry tarball.
 export const assets = Object.freeze({
-  sface: Object.freeze({ path: runtimeAssets.MODELS['faces.analyze'].bundled, size: runtimeAssets.MODELS['faces.analyze'].size, sha256: runtimeAssets.MODELS['faces.analyze'].sha256 }),
+  sface: Object.freeze({ url: runtimeAssets.MODELS['faces.analyze'].url, size: runtimeAssets.MODELS['faces.analyze'].size, sha256: runtimeAssets.MODELS['faces.analyze'].sha256 }),
   yunet: Object.freeze({ url: YUNET.url, size: YUNET.size, sha256: YUNET.sha256 }),
   // Bundled with the plugin, as on desktop; read from the installed package.
   lightAsd: Object.freeze({ path: LIGHT_ASD.bundled, size: LIGHT_ASD.size, sha256: LIGHT_ASD.sha256 }),
@@ -147,7 +147,7 @@ async function createSession(context, requestedProvider, model = assets.yunet) {
   const [moduleBytes, wasmBytes, modelBytes] = await Promise.all([
     context.download(adapterInfo ? assets.ortWebGpuModule : assets.ortModule),
     context.download(adapterInfo ? assets.ortWebGpuWasm : assets.ortWasm),
-    model.path ? context.readPackageFile(model) : context.download(model),
+    context.download(model),
   ]);
   throwIfAborted(context.signal);
   const threads = wasmThreadCount();

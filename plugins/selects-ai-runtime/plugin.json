@@ -116,7 +116,6 @@
     "models/nanotrack_head_sim.onnx",
     "models/LICENSE.SFace.txt",
     "models/light-asd-ava.onnx",
-    "models/sface-2021dec-int8.onnx",
     "native/bin-sha256.json",
     "native/bin/face_coverage",
     "native/bin/selects-csrt",

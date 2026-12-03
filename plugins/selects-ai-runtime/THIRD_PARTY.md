@@ -13,7 +13,7 @@ This source package includes the Light-ASD AVA and NanoTrack V2 models with thei
 | Node.js 24.18.0 standalone Mac ARM64 executable | [Official release](https://nodejs.org/dist/v24.18.0/), [license and bundled notices](https://github.com/nodejs/node/blob/v24.18.0/LICENSE). Only the hash-verified executable and its LICENSE are extracted into the plugin cache; this does not install system Node or npm. |
 | FFmpeg / FFprobe | Reuses the installed Selects build. [FFmpeg licensing](https://ffmpeg.org/legal.html) depends on the build configuration. This package distributes no binaries. |
 
-SFace INT8 weights from [OpenCV Zoo](https://github.com/opencv/opencv_zoo/tree/f12e12798e8314f7c074a6656816c048dcc95b7a/models/face_recognition_sface) are included under the Apache License 2.0. See `models/LICENSE.SFace.txt`.
+SFace INT8 weights from [OpenCV Zoo](https://github.com/opencv/opencv_zoo/tree/f12e12798e8314f7c074a6656816c048dcc95b7a/models/face_recognition_sface) are downloaded and verified on first use under the Apache License 2.0. See `models/LICENSE.SFace.txt`.
 
 ## YuNet notice
 

@@ -4688,7 +4688,7 @@ const ASSETS = {
   },
 };
 const MODELS = {
-  'faces.analyze': {name: 'sface', bundled: 'models/sface-2021dec-int8.onnx', size: 9896933, sha256: '2b0e941e6f16cc048c20aee0c8e31f569118f65d702914540f7bfdc14048d78a'},
+  'faces.analyze': {name: 'sface', url: 'https://media.githubusercontent.com/media/opencv/opencv_zoo/f12e12798e8314f7c074a6656816c048dcc95b7a/models/face_recognition_sface/face_recognition_sface_2021dec_int8.onnx', size: 9896933, sha256: '2b0e941e6f16cc048c20aee0c8e31f569118f65d702914540f7bfdc14048d78a'},
   'speakers.detect': {name: 'lightAsd', bundled: 'models/light-asd-ava.onnx', size: 4106136, sha256: 'dfc69dc7c138cdd67ad1ee9b107808b17c142a21d641e2fa06260012d294fa63'},
   'faces.detect': {
     name: 'yunet', size: 232589,
@@ -5491,7 +5491,7 @@ const ORT_DIST = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${runtimeAssets.O
 // The single-file WASM build embeds its Emscripten glue, so only the module and
 // its WebAssembly binary are fetched. Both match the npm registry tarball.
 export const assets = Object.freeze({
-  sface: Object.freeze({ path: runtimeAssets.MODELS['faces.analyze'].bundled, size: runtimeAssets.MODELS['faces.analyze'].size, sha256: runtimeAssets.MODELS['faces.analyze'].sha256 }),
+  sface: Object.freeze({ url: runtimeAssets.MODELS['faces.analyze'].url, size: runtimeAssets.MODELS['faces.analyze'].size, sha256: runtimeAssets.MODELS['faces.analyze'].sha256 }),
   yunet: Object.freeze({ url: YUNET.url, size: YUNET.size, sha256: YUNET.sha256 }),
   // Bundled with the plugin, as on desktop; read from the installed package.
   lightAsd: Object.freeze({ path: LIGHT_ASD.bundled, size: LIGHT_ASD.size, sha256: LIGHT_ASD.sha256 }),
@@ -5565,7 +5565,7 @@ async function createSession(context, requestedProvider, model = assets.yunet) {
   const [moduleBytes, wasmBytes, modelBytes] = await Promise.all([
     context.download(adapterInfo ? assets.ortWebGpuModule : assets.ortModule),
     context.download(adapterInfo ? assets.ortWebGpuWasm : assets.ortWasm),
-    model.path ? context.readPackageFile(model) : context.download(model),
+    context.download(model),
   ]);
   throwIfAborted(context.signal);
   const threads = wasmThreadCount();

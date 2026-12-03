@@ -93,7 +93,8 @@ async function main() {
   controller.signal.throwIfAborted();
   if (task === 'faces.analyze') {
     const sface = MODELS[task];
-    models.sface = { path: path.join(__dirname, sface.bundled), sha256: sface.sha256 };
+    const file = await downloadAsset(sface, path.join(cache, 'models', sface.sha256 + '.onnx'), { signal: controller.signal, emit, step: 'download-model' });
+    models.sface = { path: file, sha256: sface.sha256 };
     await verifyModel(models.sface);
     await prepareNanoTrack();
   }
