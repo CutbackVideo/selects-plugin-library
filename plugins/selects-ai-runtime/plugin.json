@@ -75,6 +75,7 @@
     "lib/probe-cache.cjs",
     "lib/process.cjs",
     "lib/reconcile-face-groups.cjs",
+    "lib/face-portrait-handoffs.cjs",
     "lib/recover-clip-face-coverage.cjs",
     "lib/recover-face-coverage-from-observations.cjs",
     "lib/recover-face-track-starts.cjs",

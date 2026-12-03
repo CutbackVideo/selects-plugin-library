@@ -74,6 +74,7 @@ async function groupFacePortraits(
   signal,
   sourceTimes,
   embed,
+  fps,
 ) {
   const evidence = await collectPortraitEvidence(
     readPictures,
@@ -131,6 +132,7 @@ async function groupFacePortraits(
     tracks,
     evidence,
     similarity,
+    { fps, width, height },
   );
   const byTrack = new Map(
     tracks.map((track, index) => [track, evidence[index]]),

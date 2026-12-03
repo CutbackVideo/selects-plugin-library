@@ -85,3 +85,28 @@ test("later views reconcile groups only with independent evidence and no co-visi
   assert.deepEqual(run([0, 1, 2, 3], [1, 1, 2, 3]), [0, 1, 0, 1]);
   assert.deepEqual(run([0, 0, 2, 3], [1, 1, 2, 2]), [0, 1, 0, 1]);
 });
+
+test("a short inset overlap joins only independently sampled, unambiguous faces", () => {
+  const { reconcileFaceGroups } = require("../lib/reconcile-face-groups.cjs");
+  const evaluate = (spans, repeated = false) => {
+    const tracks = spans.map(([first, end, person]) => ({
+      first, person, portrait: "image",
+      boxes: Array.from({ length: end - first }, () => [0.2, 0.2, 0.5, 0.5]),
+    }));
+    const evidence = tracks.map(t => ({
+      embeddings: [[1, 0], [1, 0]],
+      signatureTimes: [t.first / 30, (t.first + (repeated ? 0 : 4)) / 30],
+    }));
+    reconcileFaceGroups(tracks, evidence, (a, b) => a[0] * b[0],
+      { fps: 30, width: 640, height: 360 });
+    return tracks.map(t => [t.person, Boolean(t.portrait)]);
+  };
+  assert.deepEqual(evaluate([[0, 35, 0], [34, 90, 1], [90, 145, 2]]),
+    [[0, true], [0, false], [0, false]]);
+  assert.deepEqual(evaluate([[0, 35, 0], [34, 90, 1]], true),
+    [[0, true], [1, true]]);
+  assert.deepEqual(evaluate([[0, 35, 0], [30, 90, 1]]),
+    [[0, true], [1, true]]);
+  assert.deepEqual(evaluate([[0, 35, 0], [33, 90, 1], [34, 90, 2]]),
+    [[0, true], [1, true], [2, true]]);
+});
