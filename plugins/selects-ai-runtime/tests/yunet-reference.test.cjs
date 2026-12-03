@@ -52,6 +52,28 @@ test('portrait resize keeps aspect ratio and uses bilinear pixel centres without
   assert.equal(blob.data[2], 0);
 });
 
+test('integral image reductions preserve rounded bilinear BGR input including padding', () => {
+  // A short, wide frame exercises the complete tensor without a large fixture.
+  for (const step of [1, 2, 3, 6]) {
+    const width = 640 * step, height = 3 * step;
+    const rgb = Uint8Array.from({ length: width * height * 3 }, (_, i) => (i * 37 ^ (i >>> 2)) & 255);
+    const blob = rgbToLetterboxBlob(rgb, width, height);
+    const expected = new Float32Array(blob.data.length);
+    for (let y = 0; y < 3; y++) for (let x = 0; x < 640; x++) {
+      const sx = (x + 0.5) * step - 0.5, sy = (y + 0.5) * step - 0.5;
+      for (let c = 0; c < 3; c++) {
+        const pixel = (dx, dy) => rgb[(dy * width + dx) * 3 + c];
+        // Integer steps yield either an exact pixel or four equally weighted neighbours.
+        expected[(2 - c) * 640 * 640 + y * 640 + x] = Math.round((
+          pixel(Math.floor(sx), Math.floor(sy)) + pixel(Math.ceil(sx), Math.floor(sy)) +
+          pixel(Math.floor(sx), Math.ceil(sy)) + pixel(Math.ceil(sx), Math.ceil(sy))
+        ) / 4);
+      }
+    }
+    assert.deepEqual(blob.data, expected);
+  }
+});
+
 test('OpenCV equations decode known grid anchors, five landmarks and clamped scores', () => {
   // Independent hand-computed example: row=1,col=2,stride=8; centre=(20,10),
   // width=8,height=16, score=sqrt(.81*clamp(1.5))=.9.

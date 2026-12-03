@@ -1,0 +1,40 @@
+{
+  "type": "object",
+  "required": [
+    "offsets",
+    "uncertain",
+    "lost"
+  ],
+  "properties": {
+    "offsets": {
+      "type": "array",
+      "items": {
+        "type": "number"
+      }
+    },
+    "uncertain": {
+      "type": "array",
+      "items": {
+        "type": "integer"
+      }
+    },
+    "lost": {
+      "type": "array",
+      "items": {
+        "type": "integer"
+      }
+    },
+    "review": {
+      "type": "array",
+      "items": {
+        "type": "integer"
+      }
+    },
+    "absent": {
+      "type": "array",
+      "items": {
+        "type": "integer"
+      }
+    }
+  }
+}

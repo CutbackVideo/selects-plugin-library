@@ -1,5 +1,6 @@
 'use strict';
 
+const { readFaceCoverage, mergeFaceCoverage } = require('../lib/face-coverage.cjs');
 const path = require('node:path');
 const { StageTimings } = require('../lib/stage-timings.cjs');
 const { performance } = require('node:perf_hooks');
@@ -8,6 +9,7 @@ const { throwIfAborted } = require('../lib/errors.cjs');
 const { createVerifiedModelSession } = require('../lib/models.cjs');
 const { YUNET_INPUT_SIZE, rgbToLetterboxBlob, decodeYuNet, mapFaceToDisplay } = require('../lib/yunet-decode.cjs');
 const { faceParameters, sampleSelector } = require('../lib/face-sampling.cjs');
+const { detectDenseFaces } = require('../lib/dense-faces.cjs');
 
 const YUNET_MODEL_SHA256 = '8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4';
 
@@ -37,6 +39,8 @@ async function runFaces(context) {
   let discardedPaddingFaces = 0;
   let previousTime = -Infinity;
   let preprocessing;
+  const coverageController = new AbortController();
+  const coverage = readFaceCoverage(request.input, AbortSignal.any([signal, coverageController.signal]));
   try {
     if (session.inputNames.length !== 1) throw new Error('YuNet requires exactly one input tensor');
     throwIfAborted(signal);
@@ -50,31 +54,41 @@ async function runFaces(context) {
         if (frame.sourceTimeSeconds < previousTime) throw new Error('Source frames must arrive in timestamp order');
         previousTime = frame.sourceTimeSeconds;
         if (!select(frame.sourceTimeSeconds)) continue;
-        const inputTensor = timings.measure('faceInput', () => {
-          preprocessing = rgbToLetterboxBlob(frame.rgb, video.width, video.height, tensorData);
-          tensorData = preprocessing.data;
-          return new ort.Tensor('float32', tensorData, [1, 3, YUNET_INPUT_SIZE, YUNET_INPUT_SIZE]);
-        });
-        let outputs;
-        let detected;
-        const inferenceStarted = performance.now();
-        try {
-          outputs = await timings.measureAsync('faceInference', () => session.run({ [session.inputNames[0]]: inputTensor }));
-          inferenceMilliseconds += performance.now() - inferenceStarted;
-          throwIfAborted(signal);
-          detected = timings.measure('faceOutput', () => decodeYuNet(Object.fromEntries(Object.entries(outputs).map(([name, tensor]) => [name, tensor.data])),
-            YUNET_INPUT_SIZE, YUNET_INPUT_SIZE, { score: parameters.scoreThreshold }));
-        } finally {
-          inputTensor.dispose?.();
-          if (outputs) for (const tensor of Object.values(outputs)) tensor.dispose?.();
-        }
-        const faces = detected.map((face) => mapFaceToDisplay(face, preprocessing, video.width, video.height)).filter(Boolean);
-        discardedPaddingFaces += detected.length - faces.length;
+        const detect = async (rgb, width, height) => {
+          let tilePreprocessing;
+          const inputTensor = timings.measure('faceInput', () => {
+            tilePreprocessing = rgbToLetterboxBlob(rgb, width, height, tensorData);
+            preprocessing ??= tilePreprocessing;
+            tensorData = tilePreprocessing.data;
+            return new ort.Tensor('float32', tensorData, [1, 3, YUNET_INPUT_SIZE, YUNET_INPUT_SIZE]);
+          });
+          let outputs;
+          let detected;
+          const inferenceStarted = performance.now();
+          try {
+            outputs = await timings.measureAsync('faceInference', () => session.run({ [session.inputNames[0]]: inputTensor }));
+            inferenceMilliseconds += performance.now() - inferenceStarted;
+            throwIfAborted(signal);
+            detected = timings.measure('faceOutput', () => decodeYuNet(Object.fromEntries(Object.entries(outputs).map(([name, tensor]) => [name, tensor.data])),
+              YUNET_INPUT_SIZE, YUNET_INPUT_SIZE, { score: parameters.scoreThreshold }));
+          } finally {
+            inputTensor.dispose?.();
+            if (outputs) for (const tensor of Object.values(outputs)) tensor.dispose?.();
+          }
+          const faces = detected.map((face) => mapFaceToDisplay(face, tilePreprocessing, width, height)).filter(Boolean);
+          discardedPaddingFaces += detected.length - faces.length;
+          return faces;
+        };
+        const faces = parameters.denseFaces
+          ? await detectDenseFaces(frame.rgb, video.width, video.height, detect)
+          : await detect(frame.rgb, video.width, video.height);
         samples.push({ index: frame.index, sourceTimeSeconds: frame.sourceTimeSeconds, faces });
         await emitProgress({ step: 'faces.detect', completed: samples.length, total });
       }
     } finally { await iterator.return?.(); }
     if (samples.length !== total) throw new Error(`Decoded ${samples.length} samples; expected ${total} from source PTS`);
+    throwIfAborted(signal);
+    mergeFaceCoverage(samples, await coverage);
     throwIfAborted(signal);
     const faceCount = samples.reduce((sum, sample) => sum + sample.faces.length, 0);
     const preprocessingInfo = {
@@ -101,6 +115,8 @@ async function runFaces(context) {
       diagnostics: { provider, modelSha256, preprocessing: preprocessingInfo, discardedPaddingFaces, tracking: false },
     };
   } finally {
+    coverageController.abort();
+    await coverage;
     await timings.measureAsync('modelRelease', () => session.release());
   }
   result.metrics.stageTimings = timings.summary();

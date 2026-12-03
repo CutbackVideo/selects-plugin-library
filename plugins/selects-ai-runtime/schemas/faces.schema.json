@@ -57,7 +57,12 @@
       ]
     },
     "parameters": {
-      "type": "object"
+      "type": "object",
+      "properties": {
+        "denseFaces": {
+          "const": true
+        }
+      }
     },
     "preprocessing": {
       "type": "object"
@@ -138,6 +143,36 @@
                   "type": "number",
                   "minimum": 0,
                   "maximum": 1
+                },
+                "coverageOnly": {
+                  "const": true,
+                  "description": "A tile-only detection usable for coverage without establishing an identity."
+                }
+              }
+            }
+          },
+          "coverage": {
+            "type": "array",
+            "description": "Additional masks with normalized xyxy coordinates at this source timestamp.",
+            "items": {
+              "type": "object",
+              "required": [
+                "box",
+                "score"
+              ],
+              "properties": {
+                "score": {
+                  "type": "number"
+                },
+                "box": {
+                  "type": "array",
+                  "minItems": 4,
+                  "maxItems": 4,
+                  "items": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  }
                 }
               }
             }

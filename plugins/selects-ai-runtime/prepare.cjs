@@ -6,7 +6,7 @@ process.env.ORT_DISABLE_TELEMETRY = '1';
 const path = require('node:path');
 const fs = require('node:fs/promises');
 const { MODELS, ORT_VERSION } = require('./lib/runtime-assets.cjs');
-const { downloadAsset } = require('./lib/runtime-download.cjs');
+const { digestFile, downloadAsset } = require('./lib/runtime-download.cjs');
 const { prepareEnvironment } = require('./lib/runtime-environment.cjs');
 const { writeJson } = require('./lib/files.cjs');
 const { collectTool } = require('./lib/process.cjs');
@@ -32,8 +32,24 @@ process.once('disconnect', abort);
 process.on('message', message => { if (message?.type === 'stop') abort(); });
 function emit(progress) { process.stdout.write(`${JSON.stringify({ type: 'progress', ...progress })}\n`); }
 
+async function prepareNanoTrack() {
+  const worker = process.platform === 'win32' ? 'selects-nanotrack.exe' : 'selects-nanotrack';
+  const filename = path.join(__dirname, 'native/bin', worker);
+  const hashes = require('./native/bin-sha256.json');
+  if (await digestFile(filename) !== hashes[worker]) throw new Error('Invalid NanoTrack worker');
+  for (const model of ['nanotrack_backbone_sim.onnx', 'nanotrack_head_sim.onnx']) {
+    if (await digestFile(path.join(__dirname, 'models', model)) !== hashes[model]) throw new Error('Invalid NanoTrack model: ' + model);
+  }
+  if (process.platform !== 'win32') await fs.chmod(filename, 0o755);
+}
+
 async function main() {
-  const task = argument('--task'), model = MODELS[task];
+  const task = argument('--task'), model = MODELS[task === 'faces.analyze' ? 'faces.detect' : task];
+  if (task === 'regions.track' || task === 'regions.follow') {
+    await prepareNanoTrack();
+    await writeJson(path.resolve(argument('--output')), { tools: { ffmpeg: await resolveRuntimeTool(argument('--ffmpeg')) } });
+    return;
+  }
   if (!model) throw new Error('Unsupported runtime task');
   const cache = path.resolve(argument('--cache'));
   await fs.mkdir(cache, { recursive: true });
@@ -75,6 +91,13 @@ async function main() {
     await verifyModel(models.yunet);
   }
   controller.signal.throwIfAborted();
+  if (task === 'faces.analyze') {
+    const sface = MODELS[task];
+    const file = await downloadAsset(sface, path.join(cache, 'models', sface.sha256 + '.onnx'), { signal: controller.signal, emit, step: 'download-model' });
+    models.sface = { path: file, sha256: sface.sha256 };
+    await verifyModel(models.sface);
+    await prepareNanoTrack();
+  }
   await writeJson(path.resolve(argument('--output')), {
     ortModule, tools, models, provider: 'cpu', intraOpNumThreads: 4, timelineCache,
     ...(webgpu ? { webgpu } : {}),

@@ -78,7 +78,7 @@ For video face detection, the existing sampler selects the same source indices b
 3. Validate independent AVIF masks on varied footage and long media, including edge quality and generation time. The Mac all-intra encoder checkpoint retains 9.66 MB of AVIF contents / 11.92 MB of filesystem allocation for one FHD minute. The older encoder measured 9.05 / 11.80 MB, versus 63.68 / 66.67 MB for its lossless PNG control. This is lossy opacity compression with a measured speed/size/error tradeoff, not a general size ceiling; decoded-raster memory is unchanged. Durable-asset garbage collection remains separate.
 4. Validate the migrated Podcast Hook Captions consumer through its complete paid reel workflow and Windows UI; its real Mac face/tracking/framing stage and portable tests are verified.
 
-[CONTRACT.md](CONTRACT.md) documents the current wire contract. [THIRD_PARTY.md](THIRD_PARTY.md) records model and dependency provenance. The source package does not distribute models, native dependencies, fixtures or generated outputs.
+[CONTRACT.md](CONTRACT.md) documents the current wire contract. [THIRD_PARTY.md](THIRD_PARTY.md) records model and dependency provenance. The package includes the pinned Light-ASD model and desktop Object Tracker workers. Other model and inference dependencies are prepared on demand.
 
 ## Try the PoC panel
 

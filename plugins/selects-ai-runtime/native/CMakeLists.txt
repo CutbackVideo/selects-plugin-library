@@ -1,0 +1,12 @@
+cmake_minimum_required(VERSION 3.18)
+project(selects_csrt LANGUAGES CXX)
+# Point OpenCV_DIR at a static OpenCV + opencv_contrib 4.12.0 tracking build.
+find_package(OpenCV 4.12.0 EXACT REQUIRED COMPONENTS tracking video imgproc core)
+add_executable(selects-csrt worker.cpp)
+target_compile_features(selects-csrt PRIVATE cxx_std_17)
+target_link_libraries(selects-csrt PRIVATE ${OpenCV_LIBS})
+if(APPLE)
+  target_link_options(selects-csrt PRIVATE -Wl,-dead_strip)
+elseif(MINGW)
+  target_link_options(selects-csrt PRIVATE -static -Wl,--gc-sections)
+endif()
