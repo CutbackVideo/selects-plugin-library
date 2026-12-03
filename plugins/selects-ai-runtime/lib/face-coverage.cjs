@@ -1,10 +1,8 @@
 "use strict";
-const { execFile } = require("node:child_process");
-const { promisify } = require("node:util");
+const { collectTool } = require("./process.cjs");
 const { chmod } = require("node:fs/promises");
 const { digestFile } = require("./runtime-download.cjs");
 const path = require("node:path");
-const run = promisify(execFile);
 
 // The Vision worker uses the first picture as time zero, just like video.frameTimes.
 async function readFaceCoverage(input, signal) {
@@ -14,23 +12,60 @@ async function readFaceCoverage(input, signal) {
   if (endSeconds - startSeconds > 12) return;
   const worker = path.join(__dirname, "../native/bin/face_coverage");
   try {
-    if (await digestFile(worker) !== require("../native/bin-sha256.json").face_coverage)
+    if (
+      (await digestFile(worker)) !==
+      require("../native/bin-sha256.json").face_coverage
+    )
       throw new Error("Invalid supplemental face coverage worker");
     await chmod(worker, 0o755);
-    const { stdout } = await run(
+    // The native watchdog starts after this worker acquires a Vision slot.
+    const stdout = await collectTool(
       worker,
       [input.source.path, String(startSeconds), String(endSeconds)],
-      {
-        signal,
-        timeout: 90000,
-        maxBuffer: 8 * 1024 * 1024,
-      },
+      { signal, limit: 8 * 1024 * 1024 },
     );
     return JSON.parse(stdout);
   } catch (error) {
     if (signal.aborted) return;
     process.stderr.write("Supplemental face coverage unavailable\n");
     return;
+  }
+}
+
+// Prefetch only the small Vision measurement arrays. YuNet, shared frame
+// caches and output writes still consume one window at a time in source order.
+async function* prefetchFaceCoverage(
+  windows,
+  source,
+  signal,
+  read = readFaceCoverage,
+) {
+  const cancel = new AbortController();
+  const workerSignal = AbortSignal.any([signal, cancel.signal]);
+  const queue = [];
+  function fill() {
+    while (queue.length < 4) {
+      workerSignal.throwIfAborted();
+      const next = windows.next();
+      if (next.done) break;
+      const window = next.value;
+      const coverage = read(
+        { source, sourceRange: window.range, denseFaces: true },
+        workerSignal,
+      );
+      queue.push({ ...window, coverage });
+    }
+  }
+  try {
+    fill();
+    while (queue.length) {
+      yield queue[0];
+      queue.shift();
+      fill();
+    }
+  } finally {
+    cancel.abort();
+    await Promise.allSettled(queue.map(({ coverage }) => coverage));
   }
 }
 
@@ -50,4 +85,4 @@ function mergeFaceCoverage(samples, supplemental) {
       sample.coverage = match.faces;
   }
 }
-module.exports = { readFaceCoverage, mergeFaceCoverage };
+module.exports = { readFaceCoverage, mergeFaceCoverage, prefetchFaceCoverage };
