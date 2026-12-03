@@ -13,16 +13,21 @@ const MIN_OVERLAP = 0.5;
 function validBox([x, y, r, b]) {
   return [x, y, r, b].every(Number.isFinite) && r > x && b > y;
 }
-function hasEarlierObservation(recovered, sightings, person) {
-  const recoveryEnd = recovered.first + recovered.boxes.length;
-  return sightings.some((sighting) => {
-    if (sighting.person === person) return false;
-    const start = Math.max(recovered.first, sighting.first);
-    const end = Math.min(recoveryEnd, sighting.first + sighting.boxes.length);
+function earlierObservationRanges(first, before, sightings, person) {
+  return sightings.flatMap((sighting) => {
+    if (sighting.person === person) return [];
+    const start = Math.max(first, sighting.first);
+    const end = Math.min(before, sighting.first + sighting.boxes.length);
     const needed = Math.max(
       MIN_MATCH_FRAMES,
       Math.ceil(sighting.boxes.length * 0.6),
     );
+    return end - start >= needed ? [{ sighting, start, end, needed }] : [];
+  });
+}
+function hasEarlierObservation(recovered, ranges) {
+  return ranges.some(({ sighting, start, end, needed }) => {
+    start = Math.max(recovered.first, start);
     if (end - start < needed) return false;
     let consecutive = 0;
     for (let frame = start; frame < end; frame++) {
@@ -57,6 +62,11 @@ async function recoverStart(
     0,
     track.first - Math.ceil(MAX_RECOVERY_SECONDS * source.fps),
   );
+  // Even a perfect trajectory cannot pass without enough earlier detections.
+  const ranges = earlierObservationRanges(
+    start, track.first, observations, track.person,
+  );
+  if (!ranges.length) return;
   const frames = track.first - start + 1;
   const [first, second] = await trackFaceMotionPair(
     source,
@@ -100,7 +110,7 @@ async function recoverStart(
     first: track.first - boxes.length,
     boxes: boxes.reverse(),
   };
-  if (!hasEarlierObservation(recovered, observations, track.person)) return;
+  if (!hasEarlierObservation(recovered, ranges)) return;
   return recovered;
 }
 async function recoverFaceTrackStarts(
