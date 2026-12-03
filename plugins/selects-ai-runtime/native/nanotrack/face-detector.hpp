@@ -2,6 +2,9 @@
 #include <opencv2/imgproc.hpp>
 #include <opencv2/objdetect/face.hpp>
 #include <cstdio>
+#include <future>
+#include <system_error>
+#include <thread>
 #include <memory>
 #include <vector>
 
@@ -51,6 +54,7 @@ int detectFaces(int width, int height, int modelBytes) {
     FaceView primary(size, model, 0.4f);
     std::unique_ptr<FaceView> supplemental;
     if (small != size) supplemental = std::make_unique<FaceView>(small, model, 0.48f);
+    bool parallelViews = supplemental && std::thread::hardware_concurrency() >= 4;
     cv::Mat rgb(size, CV_8UC3), bgr;
     const auto bytes = rgb.total() * rgb.elemSize();
     for (;;) {
@@ -58,8 +62,19 @@ int detectFaces(int width, int height, int modelBytes) {
         if (read == 0 && std::feof(stdin) && !std::ferror(stdin)) return 0;
         if (read != bytes) return 1;
         cv::cvtColor(rgb, bgr, cv::COLOR_RGB2BGR);
+        // Each view owns its detector and scratch buffers. The input stays
+        // read-only until both measurements finish. Emit primary faces first.
+        std::future<void> smallFaces;
+        if (parallelViews) {
+            try {
+                smallFaces = std::async(std::launch::async, [&] { supplemental->measure(bgr); });
+            } catch (const std::system_error&) {
+                parallelViews = false;
+            }
+        }
         primary.measure(bgr);
-        if (supplemental) supplemental->measure(bgr);
+        if (smallFaces.valid()) smallFaces.get();
+        else if (supplemental) supplemental->measure(bgr);
         int emitted = 0;
         std::putchar('[');
         primary.write(false, emitted);
