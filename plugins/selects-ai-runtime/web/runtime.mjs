@@ -868,7 +868,7 @@ async function bridgeFaceTracksWithMotion(
   const coverageOnly = [];
   const candidates = findCandidates(tracks, source.fps);
   if (!candidates.length) return { appearances: tracks, coverageOnly };
-  const confirmed = [];
+  const byCandidate = new Array(candidates.length);
   let nextCandidate = 0;
   await Promise.all(
     Array.from(
@@ -876,16 +876,15 @@ async function bridgeFaceTracksWithMotion(
       async () => {
         while (nextCandidate < candidates.length) {
           signal.throwIfAborted();
-          const candidate = candidates[nextCandidate++];
+          const index = nextCandidate++;
           try {
-            const gap = await confirmGap(
-              candidate,
+            byCandidate[index] = await confirmGap(
+              candidates[index],
               tracks,
               source,
               trackRegion,
               signal,
             );
-            if (gap) confirmed.push(gap);
           } catch {
             signal.throwIfAborted();
             // A failed motion check supplies no evidence for joining the cards.
@@ -895,6 +894,7 @@ async function bridgeFaceTracksWithMotion(
     ),
   );
   signal.throwIfAborted();
+  const confirmed = byCandidate.filter(Boolean);
   const incoming = new Map();
   const outgoing = new Map();
   for (const { before, after } of confirmed) {

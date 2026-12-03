@@ -278,3 +278,68 @@ test("an incomplete disk block is removed before fallback reads", async (t) => {
   assert.ok(fallbackUsed);
   await cache.close();
 });
+
+test("concurrent trackers share each cold frame in both directions", async () => {
+  const wanted = frames.slice(4, 16);
+  for (const firstReverse of [false, true]) {
+    const cache = cacheFor(frames.map(frame => frame * 1000));
+    const calls = [];
+    async function* decode(time, count, reverse) {
+      calls.push(count);
+      const first = Math.round(time * 24);
+      for (let i = 0; i < count; i++)
+        yield Buffer.alloc(3, first + (reverse ? count - i - 1 : i));
+    }
+    async function read(reverse) {
+      const request = { startSeconds: 4 / 24, frameCount: 12, fps: 24, reverse };
+      const pixels = await Array.fromAsync(cache.frames(request, 1, 1, decode));
+      assert.deepEqual(pixels, (reverse ? wanted.toReversed() : wanted).map(i => Buffer.alloc(3, i)));
+    }
+    await Promise.all([read(firstReverse), read(!firstReverse), read(firstReverse)]);
+    assert.deepEqual(calls, [12]);
+  }
+});
+
+test("a canceled waiter leaves the decoder running and an early reader exit releases its range", async () => {
+  const cache = cacheFor(frames.map(frame => frame * 1000));
+  const request = { startSeconds: 0, frameCount: 3, fps: 24 };
+  const calls = [];
+  async function* decode(time, count, reverse) {
+    const first = Math.round(time * 24);
+    calls.push([first, count]);
+    for (let i = 0; i < count; i++)
+      yield Buffer.alloc(3, first + (reverse ? count - i - 1 : i));
+  }
+  const owner = cache.frames(request, 1, 1, decode);
+  assert.deepEqual((await owner.next()).value, Buffer.alloc(3, 0));
+  const cancel = new AbortController();
+  const backward = { ...request, reverse: true };
+  const waiting = cache.frames(backward, 1, 1, decode, cancel.signal).next();
+  cancel.abort();
+  await assert.rejects(waiting, { name: "AbortError" });
+  assert.deepEqual((await owner.next()).value, Buffer.alloc(3, 1));
+  const retry = Array.fromAsync(cache.frames(backward, 1, 1, decode));
+  await owner.return();
+  assert.deepEqual(await retry, [2, 1, 0].map(i => Buffer.alloc(3, i)));
+  assert.deepEqual(calls, [[0, 3], [2, 1]]);
+});
+
+test("preparing recovery or rejecting an incompatible ROI starts no disk writer", async (t) => {
+  const fs = require("node:fs/promises");
+  const path = require("node:path");
+  const { trackingFrameFile } = require("../lib/tracking-frame-file.cjs");
+  const dir = await fs.mkdtemp(path.join(require("node:os").tmpdir(), "unused-recovery-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  // Even a failed attempt would remove this pre-existing partial block.
+  const sentinel = path.join(dir, "tracking-0.bgr");
+  await fs.writeFile(sentinel, "untouched");
+  const cache = trackingFrameFile({
+    source: { path: path.join(dir, "unused.mp4") },
+    sourceRange: { startSeconds: 0 }, analysis: { fps: 24, frameCount: 12 },
+  }, path.join(dir, "missing-ffmpeg"), dir, new AbortController().signal);
+  cache.prepare({ width: 960, height: 540 });
+  assert.equal(await cache.indexFor({ fps: 24, startSeconds: 0, frameCount: 1 }, 640, 360), undefined);
+  await cache.close();
+  assert.deepEqual(await fs.readdir(dir), ["tracking-0.bgr"]);
+  assert.equal(await fs.readFile(sentinel, "utf8"), "untouched");
+});

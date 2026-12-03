@@ -189,7 +189,7 @@ async function track(ffmpeg, r, signal, progress, cachedFrames, pool) {
       lost: lastObserved === r.frameCount - 1 ? [] : [lastObserved + 1],
     };
   }
-  const pixels = cachedFrames?.(r, width, height, frames) ?? frames();
+  const pixels = cachedFrames?.(r, width, height, frames, signal) ?? frames();
   if (pool) {
     return pool.track(
       [width, height, x, y, w, h, r.frameCount],

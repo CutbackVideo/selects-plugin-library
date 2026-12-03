@@ -1,5 +1,7 @@
 "use strict";
+const { once } = require("node:events");
 const {
+  trackingFrameRange,
   splitTrackingFrames,
   trackingReverseWindowSize,
   packTrackingFrame,
@@ -65,20 +67,20 @@ function trackingFrameCache(input, signal, allowContainerOffset = false) {
     retained += pixels.length;
   }
 
-  function frames(request, width, height, decode) {
-    const first = Math.round(request.startSeconds * fps);
-    if (
-      verified < frameCount ||
-      request.fps !== fps ||
-      first < 0 ||
-      Math.abs(request.startSeconds * fps - first) > 1e-7 ||
-      first + request.frameCount > frameCount
-    )
-      return;
+  const decoding = new Set();
+  function pending(row, frame) {
+    for (const run of decoding)
+      if (run.row === row && frame >= run.low && frame <= run.high) return run;
+  }
+
+  function frames(request, width, height, decode, readerSignal = signal) {
+    if (verified < frameCount) return;
+    const range = trackingFrameRange(request, input.analysis);
+    if (!range) return;
     const stride = width * height * 3;
     const compact =
       process.platform === "win32" && frameCount * stride > budget / 2;
-    const step = request.reverse ? -1 : 1;
+    const { first, step } = range;
     const limit = request.reverse
       ? trackingReverseWindowSize(stride)
       : request.frameCount;
@@ -87,10 +89,10 @@ function trackingFrameCache(input, signal, allowContainerOffset = false) {
     // Decode consecutive misses together, without prefilling entire blocks for
     // short tracks or forcing a fresh seek at each forward block boundary.
     async function* read() {
-      let frame = request.reverse ? first + request.frameCount - 1 : first;
+      let frame = first;
       let remaining = request.frameCount;
       while (remaining > 0) {
-        signal.throwIfAborted();
+        readerSignal.throwIfAborted();
         const key = row + frame;
         const hit = cached.get(key);
         if (hit) {
@@ -101,20 +103,43 @@ function trackingFrameCache(input, signal, allowContainerOffset = false) {
           frame += step;
           continue;
         }
+        const owner = pending(row, frame);
+        if (owner) {
+          await once(owner.events, "progress", { signal: readerSignal });
+          continue;
+        }
         let count = 1;
         while (
           count < remaining &&
           count < limit &&
-          !cached.has(row + (frame + count * step))
+          !cached.has(row + (frame + count * step)) &&
+          !pending(row, frame + count * step)
         )
           count++;
         const start = request.reverse ? frame - count + 1 : frame;
-        const chunks = decode(start / fps, count, request.reverse);
-        for await (const pixels of splitTrackingFrames(chunks, count, stride)) {
-          store(row + frame, compact ? await packTrackingFrame(pixels) : pixels);
-          yield pixels;
-          frame += step;
-          remaining--;
+        // Reserve only these consecutive misses. Other readers can consume each
+        // frame as soon as it arrives, or retry if this reader exits early.
+        const run = {
+          row,
+          low: start,
+          high: start + count - 1,
+          events: new EventTarget(),
+        };
+        decoding.add(run);
+        try {
+          const chunks = decode(start / fps, count, request.reverse);
+          for await (const pixels of splitTrackingFrames(chunks, count, stride)) {
+            store(row + frame, compact ? await packTrackingFrame(pixels) : pixels);
+            if (request.reverse) run.high--;
+            else run.low++;
+            run.events.dispatchEvent(new Event("progress"));
+            yield pixels;
+            frame += step;
+            remaining--;
+          }
+        } finally {
+          decoding.delete(run);
+          run.events.dispatchEvent(new Event("progress"));
         }
       }
     }

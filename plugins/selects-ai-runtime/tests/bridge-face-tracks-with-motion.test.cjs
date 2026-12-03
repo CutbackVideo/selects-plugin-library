@@ -595,3 +595,25 @@ it("recovers backwards into a measured hole after the face returns at a new angl
   assert.equal(gap.boxes.length, 3);
   assert.deepEqual(await recover([]), []);
 });
+
+it("keeps blur lanes in candidate order when parallel checks finish in opposite orders", async () => {
+  const right = [0.7, 0.3, 0.75, 0.4];
+  const tracks = [0, 10].flatMap(first => [box, right].map((face, person) => ({
+    first, person, boxes: Array(5).fill(face),
+  })));
+  async function recover(delayLeft) {
+    const result = await bridgeFaceTracksWithMotion(
+      tracks, { ...source, parallelTracking: true },
+      async request => {
+        if ((request.region.x < 0.5) === delayLeft)
+          await new Promise(resolve => setImmediate(resolve));
+        return confirmedTrack(request);
+      },
+      new AbortController().signal, () => false,
+    );
+    return result.coverageOnly;
+  }
+  const expected = [box, right].map(face => ({ first: 5, boxes: Array(5).fill(face) }));
+  assert.deepEqual(await recover(true), expected);
+  assert.deepEqual(await recover(false), expected);
+});

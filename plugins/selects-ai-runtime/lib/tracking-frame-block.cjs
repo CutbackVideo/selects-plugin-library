@@ -4,6 +4,24 @@ const { zstdCompress, zstdDecompress, constants } = require("node:zlib");
 const compress = promisify(zstdCompress);
 const decompress = promisify(zstdDecompress);
 
+// Only a frame-aligned request can use either indexed pixel store.
+function trackingFrameRange(request, { fps, frameCount }) {
+  const position = request.startSeconds * fps;
+  const start = Math.round(position);
+  if (
+    request.fps !== fps ||
+    !Number.isSafeInteger(start) ||
+    start < 0 ||
+    Math.abs(position - start) > 1e-7 ||
+    start + request.frameCount > frameCount
+  )
+    return;
+  return {
+    first: request.reverse ? start + request.frameCount - 1 : start,
+    step: request.reverse ? -1 : 1,
+  };
+}
+
 async function* splitTrackingFrames(chunks, count, stride) {
   let frames = 0;
   let filled = 0;
@@ -50,6 +68,7 @@ function trackingReverseWindowSize(stride) {
 }
 
 module.exports = {
+  trackingFrameRange,
   trackingReverseWindowSize,
   splitTrackingFrames,
   packTrackingFrame,

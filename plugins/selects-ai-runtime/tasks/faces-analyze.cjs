@@ -91,10 +91,10 @@ async function analyze(request, config, outputDir, signal, emitProgress) {
       ? trackingFrameFile(input, config.tools.ffmpeg, scratch, signal)
       : undefined;
   const frames = frameFile
-    ? (r, w, h, decode) =>
+    ? (r, w, h, decode, readerSignal) =>
         cache.frameAligned
-          ? frameFile.frames(r, w, h, decode, cache.frames)
-          : cache.frames(r, w, h, decode)
+          ? frameFile.frames(r, w, h, decode, cache.frames, readerSignal)
+          : cache.frames(r, w, h, decode, readerSignal)
     : cache.frames;
   const pool = nanoTrackPool(
     signal,
@@ -132,8 +132,8 @@ async function analyze(request, config, outputDir, signal, emitProgress) {
           toolMilliseconds: 0,
         });
         cache.observe(video);
-        if (cache.frameAligned) frameFile?.prefetch(video);
         windows.push({ req, video });
+        if (cache.frameAligned) frameFile?.prepare(windows[0].video);
         ({ width, height } = video);
         await runFaces({
           request: req,
@@ -162,8 +162,6 @@ async function analyze(request, config, outputDir, signal, emitProgress) {
         );
       },
       async *readPictures(frames) {
-        if (cache.frameAligned && frames.length)
-          frameFile?.prepare(windows[0].video);
         if (
           !cache.frameAligned ||
           (!Number.isInteger(fps) &&
