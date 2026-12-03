@@ -134,3 +134,21 @@ test('same-position faces in different shots require independent portrait eviden
   assert.deepEqual(actual.appearances.map(({first,boxes,person})=>[first,boxes.length,person]),
     [[0,8,0],[8,8,1],[16,8,0]]);
 });
+
+test('interpolates only mutually matched face measurements and preserves supplemental status', () => {
+  const { interpolateFaces } = require('../lib/native-face-window.cjs');
+  const primary = { box: [.1,.1,.3,.4], landmarks: [{x:10,y:20}], score:.85, coverageOnly:false };
+  const guard = { ...primary, coverageOnly:true };
+  const moved = { ...primary, box:[.12,.12,.32,.42], landmarks:[{x:12,y:22}], score:.95 };
+  assert.deepEqual(interpolateFaces([primary],[{...moved,coverageOnly:true}],.5),[]);
+  assert.deepEqual(interpolateFaces([primary],[],.5),[]);
+  const rows = interpolateFaces([primary,guard],[moved,{...moved,coverageOnly:true}],.5);
+  assert.equal(rows.length,2);
+  for (const row of rows) {
+    assert.ok(Math.abs(row.box[0]-.11)<1e-6);
+    assert.deepEqual(row.landmarks,[{x:11,y:21}]);
+  }
+  assert.equal(rows[0].coverageOnly,false);
+  assert.equal(rows[1].coverageOnly,true);
+  assert.equal(interpolateFaces([primary,{...primary,box:[.11,.1,.31,.4]}],[moved],.5).length,1);
+});

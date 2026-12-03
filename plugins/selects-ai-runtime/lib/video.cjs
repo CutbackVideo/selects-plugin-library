@@ -161,7 +161,7 @@ async function probeVideo(config, request, signal, probeMetrics) {
   };
 }
 
-async function* decodeFrames(config, request, video, signal, emitProgress, decoderMetrics, { reuseFrameBuffer = false, frameIndices } = {}) {
+async function* decodeFrames(config, request, video, signal, emitProgress, decoderMetrics, { reuseFrameBuffer = false, frameIndices, outputSize } = {}) {
   throwIfAborted(signal);
   // Match the probe clock: first displayed video frame is source playback zero.
   // Integer PTS avoids ffprobe's rounded *_time strings disagreeing with trim.
@@ -180,7 +180,12 @@ async function* decodeFrames(config, request, video, signal, emitProgress, decod
   // Check both index and exact PTS: dropped/corrupt decoder frames must fail
   // the output count check rather than silently shifting a sampled picture.
   const selection = sparse ? ',select=' + indices.map(n => `eq(n\\,${n})*eq(pts\\,${video.framePts[n]})`).join('+') : '';
-  const filters = `setpts=PTS-${fastSeek ? video.timestampOriginPts : 'STARTPTS'},trim=start_pts=${video.rangeStartPts}:end_pts=${video.rangeEndPts}${selection}`;
+  const width = outputSize?.width ?? video.width, height = outputSize?.height ?? video.height;
+  if (outputSize && (![width, height].every(v => Number.isSafeInteger(v) && v >= 4 && v <= 960))) {
+    throw new Error('Invalid face detector output dimensions');
+  }
+  const scale = outputSize ? ',scale=' + width + ':' + height + ':flags=bilinear' : '';
+  const filters = `setpts=PTS-${fastSeek ? video.timestampOriginPts : 'STARTPTS'},trim=start_pts=${video.rangeStartPts}:end_pts=${video.rangeEndPts}${selection}${scale}`;
   const decoder = startTool(config.tools.ffmpeg, [
     '-v', 'error', '-nostdin', '-threads', '2',
     // Disable FFmpeg's seek-time discard: on offset containers it may discard
@@ -192,7 +197,7 @@ async function* decodeFrames(config, request, video, signal, emitProgress, decod
     // stop after the range's last output frame instead of traversing the file.
     '-frames:v', String(outputIndices.length), '-pix_fmt', 'rgb24', '-f', 'rawvideo', 'pipe:1',
   ], { signal, metrics: config.processMetrics, operation: 'videoDecode', onSpawn: pid => emitProgress({ step: 'decoding', decoderPid: pid }) });
-  const size = video.width * video.height * 3;
+  const size = width * height * 3;
   let frame = Buffer.allocUnsafe(size);
   let filled = 0;
   let index = 0;
