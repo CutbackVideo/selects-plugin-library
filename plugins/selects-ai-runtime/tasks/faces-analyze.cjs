@@ -12,6 +12,7 @@ const { faceEmbedding } = require("../lib/sface.cjs");
 const { portraitFrame } = require("../lib/portrait-evidence.cjs");
 const { trackingFrameCache } = require("../lib/tracking-frame-cache.cjs");
 const { trackingFrameFile } = require("../lib/tracking-frame-file.cjs");
+const { nanoTrackPool } = require("../lib/nanotrack-worker.cjs");
 const { trackRegion } = require("./regions-track.cjs");
 const { writeJson } = require("../lib/files.cjs");
 const { deflateSync, crc32 } = require("node:zlib");
@@ -86,6 +87,7 @@ async function analyze(request, config, outputDir, signal, emitProgress) {
           ? frameFile.frames(r, w, h, decode, cache.frames)
           : cache.frames(r, w, h, decode)
     : cache.frames;
+  const pool = nanoTrackPool(signal);
   let recognizer;
   try {
     recognizer = await createVerifiedModelSession(ort, config.models.sface, {
@@ -138,11 +140,13 @@ async function analyze(request, config, outputDir, signal, emitProgress) {
         );
       },
       async *readPictures(frames) {
-        if (!cache.frameAligned) {
+        if (cache.frameAligned && frames.length)
+          frameFile?.prepare(windows[0].video);
+        // Portraits keep their original frame-selection path for fractional rates.
+        if (!cache.frameAligned || !Number.isInteger(fps)) {
           for (const frame of frames) yield [frame, await pictureAt(frame)];
           return;
         }
-        if (frames.length) frameFile?.prepare(windows[0].video);
         const pending = frames.sort((a, b) => a - b);
         let next = 0;
         for (const { req, video } of windows) {
@@ -183,12 +187,14 @@ async function analyze(request, config, outputDir, signal, emitProgress) {
           signal,
           () => {},
           frames,
+          pool,
         ).catch((error) => {
           signal.throwIfAborted();
           return null;
         }),
     });
   } finally {
+    await pool.close();
     await recognizer?.release();
     await frameFile?.finished();
     await fs.rm(scratch, { recursive: true, force: true });
