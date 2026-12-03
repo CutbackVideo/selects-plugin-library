@@ -216,6 +216,25 @@ it("stops before unobserved frames and rejects a recovery with no earlier agreei
   );
   assert.equal(result, tracks);
 });
+it("skips reverse tracking when even the full recovery window cannot corroborate an earlier sighting", async () => {
+  const tracks = [
+    { ...appearance(0, 0), boxes: Array(500).fill(box) },
+    { ...appearance(1, 500), boxes: Array(10).fill(box) },
+  ];
+  let calls = 0;
+  const result = await recoverFaceTrackStarts(
+    tracks,
+    source,
+    async (request) => {
+      calls++;
+      return confirmedTrack(request);
+    },
+    new AbortController().signal,
+    Array.from({ length: 510 }, (_, i) => i / source.fps),
+  );
+  assert.equal(calls, 0);
+  assert.equal(result, tracks);
+});
 it("follows a moving face through a detector gap but stops before an unobserved tracker frame", async () => {
   const step = 0.004;
   const boxes = [0, 1, 2, 3].map((n) =>
