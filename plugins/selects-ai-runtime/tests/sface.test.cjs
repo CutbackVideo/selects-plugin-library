@@ -66,3 +66,22 @@ test("reconnects separate appearances while rejecting lookalike, missing and con
     [0, 1, 0, 2, 3],
   );
 });
+
+test("later views reconcile groups only with independent evidence and no co-visibility", () => {
+  const { reconcileFaceGroups } = require("../lib/reconcile-face-groups.cjs");
+  const run = (starts, vectors) => {
+    const tracks = starts.map((first, i) => ({
+      first,
+      person: i % 2,
+      boxes: [[]],
+    }));
+    const evidence = vectors.map((x) => ({ embeddings: [[x]] }));
+    reconcileFaceGroups(tracks, evidence, (a, b) =>
+      a[0] === b[0] ? 0.8 : 0.1,
+    );
+    return tracks.map((t) => t.person);
+  };
+  assert.deepEqual(run([0, 1, 2, 3], [1, 1, 2, 2]), [0, 0, 0, 0]);
+  assert.deepEqual(run([0, 1, 2, 3], [1, 1, 2, 3]), [0, 1, 0, 1]);
+  assert.deepEqual(run([0, 0, 2, 3], [1, 1, 2, 2]), [0, 1, 0, 1]);
+});

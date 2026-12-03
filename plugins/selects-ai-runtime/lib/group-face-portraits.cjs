@@ -127,6 +127,11 @@ async function groupFacePortraits(
     track.person = group.person;
     group.lastFrame = track.first + track.boxes.length - 1;
   }
+  require("./reconcile-face-groups.cjs").reconcileFaceGroups(
+    tracks,
+    evidence,
+    similarity,
+  );
   const byTrack = new Map(
     tracks.map((track, index) => [track, evidence[index]]),
   );
