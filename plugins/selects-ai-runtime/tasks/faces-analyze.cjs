@@ -6,7 +6,7 @@ const run = promisify(execFile);
 const fs = require("node:fs/promises");
 const { probeVideo, decodeFrames } = require("../lib/video.cjs");
 const { prefetchFaceCoverage } = require("../lib/face-coverage.cjs");
-const { runFaces } = require("./faces-detect.cjs");
+const { runFaces, openFaceDetector } = require("./faces-detect.cjs");
 const { analyzeFaces } = require("../lib/analyze-faces.cjs");
 const { createVerifiedModelSession } = require("../lib/models.cjs");
 const { faceEmbedding } = require("../lib/sface.cjs");
@@ -102,7 +102,7 @@ async function analyze(request, config, outputDir, signal, emitProgress) {
     frameFile &&
       ((r, w, h) => cache.frameAligned && frameFile.indexFor(r, w, h)),
   );
-  let recognizer;
+  let recognizer, detector;
   try {
     recognizer = await createVerifiedModelSession(ort, config.models.sface, {
       executionProviders: ["cpu"],
@@ -140,7 +140,9 @@ async function analyze(request, config, outputDir, signal, emitProgress) {
         windows.push({ req, video });
         if (cache.frameAligned) frameFile?.prepare(windows[0].video);
         ({ width, height } = video);
+        detector ??= await openFaceDetector(ort, config);
         await runFaces({
+          detector,
           request: req,
           coverage,
           config,
@@ -176,7 +178,15 @@ async function analyze(request, config, outputDir, signal, emitProgress) {
               exactPortraitClock(windows[0]?.video, fps)
             ))
         ) {
-          for (const frame of frames) yield [frame, await pictureAt(frame)];
+          const { readSeekPortraits } = require("../lib/portrait-seek-frames.cjs");
+          async function* decode({ req, video }, indices) {
+            for await (const frame of decodeFrames(
+              config, req, video, signal, () => {},
+              { decoderWaitMs: 0, decodedFrames: 0 },
+              { frameIndices: indices, reuseFrameBuffer: true },
+            )) yield [frame.index, portraitFrame(frame.rgb, width, height, portraitPng)];
+          }
+          yield* readSeekPortraits(frames, windows, input, decode, pictureAt, signal);
           return;
         }
         const pending = frames.sort((a, b) => a - b);
@@ -230,7 +240,7 @@ async function analyze(request, config, outputDir, signal, emitProgress) {
       await Promise.all([pool.close(), frameFile?.close()]);
     } finally {
       try {
-        await recognizer?.release();
+        await Promise.all([recognizer?.release(), detector?.release()]);
       } finally {
         await fs.rm(scratch, { recursive: true, force: true });
       }

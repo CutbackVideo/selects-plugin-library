@@ -13,25 +13,29 @@ const { detectDenseFaces } = require('../lib/dense-faces.cjs');
 
 const YUNET_MODEL_SHA256 = '8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4';
 
+function openFaceDetector(ort, config) {
+  const model = config.models?.yunet;
+  if (!model?.path) throw new Error('Missing config.models.yunet.path');
+  const options = { executionProviders: ['cpu'], graphOptimizationLevel: 'all' };
+  if (config.intraOpNumThreads !== undefined) options.intraOpNumThreads = config.intraOpNumThreads;
+  return createVerifiedModelSession(ort, { path: model.path, sha256: YUNET_MODEL_SHA256 }, options);
+}
+
 async function runFaces(context) {
   const { request, config, outputDir, ort, video, frames, emitProgress, signal } = context;
   throwIfAborted(signal);
   const parameters = faceParameters(request);
   const provider = config.provider ?? 'cpu';
   if (provider !== 'cpu') throw new Error('YuNet PoC currently supports the CPU provider only');
-  const model = config.models?.yunet;
-  if (!model?.path) throw new Error('Missing config.models.yunet.path');
   const modelSha256 = YUNET_MODEL_SHA256;
   const selectForTotal = sampleSelector(parameters);
   const total = video.frameTimes.filter(selectForTotal).length;
   if (total === 0) throw new Error('No source frames are available in the requested range');
   await emitProgress({ step: 'loading-model', completed: 0, total: 1 });
-  const options = { executionProviders: ['cpu'], graphOptimizationLevel: 'all' };
-  if (config.intraOpNumThreads !== undefined) options.intraOpNumThreads = config.intraOpNumThreads;
   const started = performance.now();
   const timings = new StageTimings();
   let result;
-  const session = await timings.measureAsync('modelLoad', () => createVerifiedModelSession(ort, { path: model.path, sha256: modelSha256 }, options));
+  const session = context.detector ?? await timings.measureAsync('modelLoad', () => openFaceDetector(ort, config));
   let tensorData;
   const samples = [];
   const select = sampleSelector(parameters);
@@ -119,10 +123,10 @@ async function runFaces(context) {
       coverageController.abort();
       await coverage;
     }
-    await timings.measureAsync('modelRelease', () => session.release());
+    if (!context.detector) await timings.measureAsync('modelRelease', () => session.release());
   }
   result.metrics.stageTimings = timings.summary();
   return result;
 }
 
-module.exports = { runFaces, faceParameters, sampleSelector, YUNET_MODEL_SHA256 };
+module.exports = { runFaces, openFaceDetector, faceParameters, sampleSelector, YUNET_MODEL_SHA256 };

@@ -68,6 +68,7 @@
     "lib/outputs.cjs",
     "lib/png.cjs",
     "lib/portrait-evidence.cjs",
+    "lib/portrait-seek-frames.cjs",
     "lib/probe-cache.cjs",
     "lib/process.cjs",
     "lib/reconcile-face-groups.cjs",
