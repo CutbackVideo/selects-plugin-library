@@ -62,3 +62,36 @@ test('uses a held VFR picture between consecutive detections', async () => {
   samples[2].index++;
   await assert.rejects(analyzeFaces(input, callbacks), /Missing source frame/);
 });
+
+test('prefetches four coverage windows, consumes them in order and drains workers on early exit', async () => {
+  const { prefetchFaceCoverage } = require('../lib/face-coverage.cjs');
+  const starts = [];
+  const drained = [];
+  const finish = [];
+  const windows = Array.from({ length: 7 }, (_, i) => ({
+    range: { startSeconds: i * 5, endSeconds: (i + 1) * 5 },
+  }));
+  const read = ({ sourceRange }, signal) => {
+    const index = starts.push(sourceRange) - 1;
+    return new Promise((resolve) => {
+      finish[index] = () => resolve(index);
+      signal.addEventListener('abort', () => setImmediate(resolve), { once: true });
+    }).finally(() => drained.push(index));
+  };
+  const stream = prefetchFaceCoverage(windows.values(), {}, new AbortController().signal, read);
+  await assert.rejects(async () => {
+    for await (const { range, coverage } of stream) {
+      if (range === windows[0].range) {
+        assert.deepEqual(starts, windows.slice(0, 4).map(w => w.range));
+        finish[2]();
+        finish[0]();
+        assert.equal(await coverage, 0);
+      } else {
+        assert.equal(range, windows[1].range);
+        throw new Error('YuNet failed');
+      }
+    }
+  }, /YuNet failed/);
+  assert.deepEqual(starts, windows.slice(0, 5).map(w => w.range));
+  assert.deepEqual(drained.sort(), [0, 1, 2, 3, 4]);
+});

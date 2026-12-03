@@ -40,7 +40,7 @@ async function runFaces(context) {
   let previousTime = -Infinity;
   let preprocessing;
   const coverageController = new AbortController();
-  const coverage = readFaceCoverage(request.input, AbortSignal.any([signal, coverageController.signal]));
+  const coverage = context.coverage ?? readFaceCoverage(request.input, AbortSignal.any([signal, coverageController.signal]));
   try {
     if (session.inputNames.length !== 1) throw new Error('YuNet requires exactly one input tensor');
     throwIfAborted(signal);
@@ -115,8 +115,10 @@ async function runFaces(context) {
       diagnostics: { provider, modelSha256, preprocessing: preprocessingInfo, discardedPaddingFaces, tracking: false },
     };
   } finally {
-    coverageController.abort();
-    await coverage;
+    if (!context.coverage) {
+      coverageController.abort();
+      await coverage;
+    }
     await timings.measureAsync('modelRelease', () => session.release());
   }
   result.metrics.stageTimings = timings.summary();

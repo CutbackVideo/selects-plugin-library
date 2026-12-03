@@ -5,6 +5,7 @@ const { promisify } = require("node:util");
 const run = promisify(execFile);
 const fs = require("node:fs/promises");
 const { probeVideo, decodeFrames } = require("../lib/video.cjs");
+const { prefetchFaceCoverage } = require("../lib/face-coverage.cjs");
 const { runFaces } = require("./faces-detect.cjs");
 const { analyzeFaces } = require("../lib/analyze-faces.cjs");
 const { createVerifiedModelSession } = require("../lib/models.cjs");
@@ -114,7 +115,11 @@ async function analyze(request, config, outputDir, signal, emitProgress) {
       signal,
       progress: (completed) =>
         emitProgress({ step: "faces.analyze", completed, total: frameCount }),
-      async detect(sourceRange) {
+      prepareWindows:
+        process.platform === "darwin"
+          ? (windows) => prefetchFaceCoverage(windows, input.source, signal)
+          : undefined,
+      async detect(sourceRange, coverage) {
         const req = {
           ...request,
           task: "faces.detect",
@@ -137,6 +142,7 @@ async function analyze(request, config, outputDir, signal, emitProgress) {
         ({ width, height } = video);
         await runFaces({
           request: req,
+          coverage,
           config,
           outputDir: scratch,
           ort,

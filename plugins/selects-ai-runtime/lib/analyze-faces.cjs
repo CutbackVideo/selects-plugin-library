@@ -9,12 +9,30 @@ const { independentFaceCoverage } = require("./independent-face-coverage.cjs");
 const { recoverUpperBodyGaps } = require("./recover-upper-body-gaps.cjs");
 const { FACE_DETECTION_VERSION } = require("./clip-face-analysis.cjs");
 
+function* detectionWindows(input) {
+  const { fps, frameCount } = input.analysis;
+  const start = input.sourceRange.startSeconds;
+  const window = Math.max(1, Math.floor(fps * 5));
+  for (let first = 0; first < frameCount; first += window) {
+    const count = Math.min(window, frameCount - first);
+    const range = {
+      startSeconds: Math.max(0, start + (first - 1) / fps),
+      endSeconds: Math.min(
+        input.sourceRange.endSeconds,
+        start + (first + count) / fps,
+      ),
+    };
+    yield { first, count, range };
+  }
+}
+
 // A clip is sampled on the editing frame clock. Detection windows may overlap
 // by a source frame; portrait grouping and motion recovery see one continuous clip.
 async function analyzeFaces(
   input,
   {
     detect,
+    prepareWindows = (windows) => windows,
     pictureAt,
     embed,
     readPictures = async function* (frames) {
@@ -46,18 +64,11 @@ async function analyzeFaces(
   let width = 0,
     height = 0,
     model;
-  const window = Math.max(1, Math.floor(fps * 5));
-  for (let first = 0; first < frameCount; first += window) {
+  for await (const { first, count, range, coverage } of prepareWindows(
+    detectionWindows(input),
+  )) {
     signal.throwIfAborted();
-    const count = Math.min(window, frameCount - first);
-    const range = {
-      startSeconds: Math.max(0, start + (first - 1) / fps),
-      endSeconds: Math.min(
-        input.sourceRange.endSeconds,
-        start + (first + count) / fps,
-      ),
-    };
-    const data = await detect(range);
+    const data = await detect(range, coverage);
     if (
       !data.samples.length ||
       (width &&
