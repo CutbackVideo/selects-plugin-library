@@ -1,14 +1,17 @@
 "use strict";
 
-function overlaps(left, right) {
+const { confirmedPortraitHandoffs } = require("./face-portrait-handoffs.cjs");
+
+function overlaps(left, right, allowance = 0) {
   let i = 0,
     j = 0;
   while (i < left.length && j < right.length) {
     const a = left[i],
       b = right[j];
-    if (a.first + a.boxes.length <= b.first) i++;
-    else if (b.first + b.boxes.length <= a.first) j++;
-    else return true;
+    const aEnd = a.first + a.boxes.length, bEnd = b.first + b.boxes.length;
+    if (Math.min(aEnd, bEnd) - Math.max(a.first, b.first) > allowance) return true;
+    if (aEnd <= bEnd) i++;
+    else j++;
   }
   return false;
 }
@@ -34,7 +37,7 @@ function corroboration(left, right, similarity) {
   return 0;
 }
 
-function reconcileFaceGroups(tracks, evidence, similarity) {
+function reconcileFaceGroups(tracks, evidence, similarity, frame = {}) {
   const groups = new Map();
   tracks.forEach((track, i) => {
     if (!groups.has(track.person))
@@ -76,10 +79,13 @@ function reconcileFaceGroups(tracks, evidence, similarity) {
   const clear = edges.filter(
     ({ a, b, score }) => !ambiguous(a, b, score) && !ambiguous(b, a, score),
   );
-  for (const edge of clear.sort((a, b) => b.score - a.score)) {
-    const a = groups.get(edge.a.members[0].person),
-      b = groups.get(edge.b.members[0].person);
-    if (a === b || overlaps(a.members, b.members)) continue;
+  function canJoin(left, right, allowance) {
+    const a = groups.get(left.person), b = groups.get(right.person);
+    return a !== b && !overlaps(a.members, b.members, allowance);
+  }
+  function join(left, right, allowance) {
+    if (!canJoin(left, right, allowance)) return;
+    const a = groups.get(left.person), b = groups.get(right.person);
     const [keep, merge] =
       a.members[0].person < b.members[0].person ? [a, b] : [b, a];
     for (const track of merge.members) {
@@ -91,6 +97,15 @@ function reconcileFaceGroups(tracks, evidence, similarity) {
     keep.members = keep.members
       .concat(merge.members)
       .sort((a, b) => a.first - b.first);
+  }
+  for (const edge of clear.sort((a, b) => b.score - a.score)) {
+    join(edge.a.members[0], edge.b.members[0], 0);
+  }
+  if (Number.isFinite(frame.fps) && frame.fps > 0) {
+    const overlap = Math.max(1, Math.floor(0.1 * frame.fps));
+    for (const edge of confirmedPortraitHandoffs(tracks, evidence, frame, overlap, similarity, canJoin)) {
+      join(edge.before, edge.after, overlap);
+    }
   }
 }
 module.exports = { reconcileFaceGroups };

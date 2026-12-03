@@ -210,19 +210,99 @@ module.exports = {
   groupFaceAppearances,
 };
   },
+  // --- lib/face-portrait-handoffs.cjs (embedded verbatim) ---
+  "lib/face-portrait-handoffs.cjs": function (module, exports, require) {
+"use strict";
+
+// A broadcast transition may briefly show both the inset and the new close-up.
+// Use separate source pictures on both sides of that transition.
+function portraitAgreement(left, right, similarity) {
+  const leftBest = left.map(() => -1);
+  const rightBest = right.map(() => -1);
+  for (let i = 0; i < left.length; i++) {
+    for (let j = 0; j < right.length; j++) {
+      const score = similarity(left[i], right[j]);
+      leftBest[i] = Math.max(leftBest[i], score);
+      rightBest[j] = Math.max(rightBest[j], score);
+    }
+  }
+  leftBest.sort((a, b) => b - a);
+  rightBest.sort((a, b) => b - a);
+  return { peak: leftBest[0], support: Math.min(leftBest[1], rightBest[1]) };
+}
+
+function confirmedPortraitHandoffs(tracks, evidence, frame, overlap, similarity, canJoin) {
+  const { fps, width, height } = frame;
+  const gap = Math.ceil(0.45 * fps);
+  const large = ([left, top, right, bottom]) =>
+    Math.min((right - left) * width, (bottom - top) * height) >= 32;
+  const rows = [];
+  tracks.forEach((track, i) => {
+    if (track.boxes.length < 0.4 * fps) return;
+    const { embeddings, signatureTimes } = evidence[i];
+    const samples = new Map();
+    embeddings.forEach((vector, k) => {
+      if (vector && Number.isFinite(signatureTimes[k])) samples.set(signatureTimes[k], vector);
+    });
+    if (samples.size >= 2) rows.push({
+      track, first: track.first, last: track.first + track.boxes.length - 1,
+      vectors: [...samples.values()],
+    });
+  });
+  const byEnd = rows.filter(row => large(row.track.boxes.at(-1))).sort((a, b) => a.last - b.last);
+  const byStart = rows.filter(row => large(row.track.boxes[0])).sort((a, b) => a.first - b.first);
+  const edges = [];
+  const neighbors = new Map();
+  let first = 0;
+  for (const after of byStart) {
+    while (first < byEnd.length && byEnd[first].last < after.first - gap - 1) first++;
+    for (let i = first; i < byEnd.length && byEnd[i].last < after.first + overlap; i++) {
+      const before = byEnd[i];
+      const a = before.track.person;
+      const b = after.track.person;
+      if (a === b || !canJoin(before.track, after.track, overlap)) continue;
+      const { peak, support } = portraitAgreement(before.vectors, after.vectors, similarity);
+      if (peak < 0.56) continue;
+      const edge = { before: before.track, after: after.track, time: after.first, a, b, peak, support };
+      edges.push(edge);
+      for (const id of [a, b]) {
+        if (!neighbors.has(id)) neighbors.set(id, []);
+        neighbors.get(id).push(edge);
+      }
+    }
+  }
+  const samePair = (first, second) =>
+    (first.a === second.a && first.b === second.b) ||
+    (first.a === second.b && first.b === second.a);
+  const clear = edges.filter(edge => {
+    if (edge.peak < 0.78 || edge.support < 0.69) return false;
+    // The same speaker can move on to a third shot later. Only a rival at
+    // this transition competes with the current match.
+    return [edge.a, edge.b].every(id => !neighbors.get(id).some(other =>
+      !samePair(edge, other) &&
+      Math.abs(other.time - edge.time) <= gap + overlap && other.support >= edge.support - 0.07));
+  });
+  return clear.sort((a, b) => b.support - a.support);
+}
+
+module.exports = { confirmedPortraitHandoffs };
+  },
   // --- lib/reconcile-face-groups.cjs (embedded verbatim) ---
   "lib/reconcile-face-groups.cjs": function (module, exports, require) {
 "use strict";
 
-function overlaps(left, right) {
+const { confirmedPortraitHandoffs } = require("./face-portrait-handoffs.cjs");
+
+function overlaps(left, right, allowance = 0) {
   let i = 0,
     j = 0;
   while (i < left.length && j < right.length) {
     const a = left[i],
       b = right[j];
-    if (a.first + a.boxes.length <= b.first) i++;
-    else if (b.first + b.boxes.length <= a.first) j++;
-    else return true;
+    const aEnd = a.first + a.boxes.length, bEnd = b.first + b.boxes.length;
+    if (Math.min(aEnd, bEnd) - Math.max(a.first, b.first) > allowance) return true;
+    if (aEnd <= bEnd) i++;
+    else j++;
   }
   return false;
 }
@@ -248,7 +328,7 @@ function corroboration(left, right, similarity) {
   return 0;
 }
 
-function reconcileFaceGroups(tracks, evidence, similarity) {
+function reconcileFaceGroups(tracks, evidence, similarity, frame = {}) {
   const groups = new Map();
   tracks.forEach((track, i) => {
     if (!groups.has(track.person))
@@ -290,10 +370,13 @@ function reconcileFaceGroups(tracks, evidence, similarity) {
   const clear = edges.filter(
     ({ a, b, score }) => !ambiguous(a, b, score) && !ambiguous(b, a, score),
   );
-  for (const edge of clear.sort((a, b) => b.score - a.score)) {
-    const a = groups.get(edge.a.members[0].person),
-      b = groups.get(edge.b.members[0].person);
-    if (a === b || overlaps(a.members, b.members)) continue;
+  function canJoin(left, right, allowance) {
+    const a = groups.get(left.person), b = groups.get(right.person);
+    return a !== b && !overlaps(a.members, b.members, allowance);
+  }
+  function join(left, right, allowance) {
+    if (!canJoin(left, right, allowance)) return;
+    const a = groups.get(left.person), b = groups.get(right.person);
     const [keep, merge] =
       a.members[0].person < b.members[0].person ? [a, b] : [b, a];
     for (const track of merge.members) {
@@ -305,6 +388,15 @@ function reconcileFaceGroups(tracks, evidence, similarity) {
     keep.members = keep.members
       .concat(merge.members)
       .sort((a, b) => a.first - b.first);
+  }
+  for (const edge of clear.sort((a, b) => b.score - a.score)) {
+    join(edge.a.members[0], edge.b.members[0], 0);
+  }
+  if (Number.isFinite(frame.fps) && frame.fps > 0) {
+    const overlap = Math.max(1, Math.floor(0.1 * frame.fps));
+    for (const edge of confirmedPortraitHandoffs(tracks, evidence, frame, overlap, similarity, canJoin)) {
+      join(edge.before, edge.after, overlap);
+    }
   }
 }
 module.exports = { reconcileFaceGroups };
@@ -385,6 +477,7 @@ async function groupFacePortraits(
   signal,
   sourceTimes,
   embed,
+  fps,
 ) {
   const evidence = await collectPortraitEvidence(
     readPictures,
@@ -444,6 +537,7 @@ async function groupFacePortraits(
     tracks,
     evidence,
     similarity,
+    { fps, width, height },
   );
   const byTrack = new Map(
     tracks.map((track, index) => [track, evidence[index]]),
@@ -3876,7 +3970,7 @@ async function analyzeFaceShots(input, evidence, services) {
     first = end;
   }
   const confirmsIdentity = await groupFacePortraits(readPictures, portraits,
-    samples, width, height, signal, times, embed);
+    samples, width, height, signal, times, embed, fps);
   const result = {
     detectorVersion: FACE_DETECTION_VERSION, detectorModel: model, fps, frames: frameCount,
     ...(starts.length && { shotStarts: starts }),

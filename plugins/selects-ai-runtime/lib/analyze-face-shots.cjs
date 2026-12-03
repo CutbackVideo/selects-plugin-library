@@ -40,7 +40,7 @@ async function analyzeFaceShots(input, evidence, services) {
     first = end;
   }
   const confirmsIdentity = await groupFacePortraits(readPictures, portraits,
-    samples, width, height, signal, times, embed);
+    samples, width, height, signal, times, embed, fps);
   const result = {
     detectorVersion: FACE_DETECTION_VERSION, detectorModel: model, fps, frames: frameCount,
     ...(starts.length && { shotStarts: starts }),
