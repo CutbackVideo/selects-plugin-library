@@ -1,6 +1,6 @@
 # Selects AI Runtime PoC
 
-A shared external runtime for `faces.detect` (YuNet) and `person.matte` (RVM), exercised on macOS arm64 and Windows x64. Windows DirectML and CPU execution use Selects' embedded Node; Mac WebGPU uses a pinned plugin-owned standalone Node to avoid Electron/Dawn mapped-buffer incompatibility. The task and job contracts are shared. Python and a globally installed Node are not runtime requirements.
+A shared external runtime for `faces.detect` (YuNet), `objects.detect` (YOLOX nano, desktop CPU) and `person.matte` (RVM), exercised on macOS arm64 and Windows x64. Windows DirectML and CPU execution use Selects' embedded Node; Mac WebGPU uses a pinned plugin-owned standalone Node to avoid Electron/Dawn mapped-buffer incompatibility. The task and job contracts are shared. Python and a globally installed Node are not runtime requirements.
 
 Both tasks also accept a static JPEG, PNG or WebP Image Resource on hosts that
 support image AI requests. One image produces one set of face detections or

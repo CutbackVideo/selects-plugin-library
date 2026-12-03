@@ -69,7 +69,7 @@ async function probeVideo(config, request, signal, probeMetrics) {
   // Face samples need timestamps only inside the requested range. Do not scan
   // an hour-long source to analyze a few seconds. Matte keeps its full clock
   // verification below because its output promises exact source frame indices.
-  if (request.task === 'faces.detect' || request.task === 'speakers.detect') {
+  if (request.task === 'faces.detect' || request.task === 'objects.detect' || request.task === 'speakers.detect') {
     const readFrames = async interval => {
       const result = await probeJSON(config, filename, [
         // Use two decoding threads for frame timestamp probes, matching the RGB

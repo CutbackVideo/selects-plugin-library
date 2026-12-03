@@ -38,6 +38,8 @@ installed video consumers compatible with newer hosts.
 
 `faces.detect` accepts positive `sampleEverySeconds` (default 0.5) and `scoreThreshold` in [0,1] (default 0.8). For each sampling boundary, it chooses the first available decoded frame at or after that boundary and reports the actual source timestamp. Missing VFR intervals do not produce invented frames. An empty `faces` array is a valid observation.
 
+`objects.detect` accepts positive `sampleEverySeconds` (default 0.2) and `scoreThreshold` in [0,1] (default 0.4), sampled as `faces.detect` samples. `scoreThreshold` is the score at which a box may begin a track; a weaker box, down to 0.15, only continues one. It runs on desktop with `provider: "cpu"` and is not part of the web runtime.
+
 `person.matte` accepts `downsampleRatio` in (0,1] (default 0.25). It processes every displayed frame in order. Recurrent state starts with zeros at the requested interval start and remains private to the job. No spatial resize is applied to the source raster; the model's internal downsample ratio controls its inference work.
 
 `input.alphaEncoding` accepts `grayscale-png-8bit` or `grayscale-avif-8bit`.
@@ -100,6 +102,10 @@ no pixels. Original RGB masked by alpha can differ at soft boundaries from RVM's
 separately corrected `fgr` output. New masks require verified hashes and
 authoritative source timing; saved Draft recovery remains independent of job
 retention.
+
+### `objects.json`
+
+YOLOX nano reports the 80 COCO classes, people included, in display pixels after rotation with `xyxy` box objects clamped to the display raster. `samples[].objects[]` are `{trackId, class, score, box}`; `tracks[]` are `{trackId, class, start, end, t, box, envelope, firstBox, lastBox, sampleCount, score}`, where `box` is the track's box at `t`, near its middle, and `envelope` covers every box of the track. `trackingScope` is `request`: boxes of one class are linked from sample to sample by overlap (at least 0.3, across a gap of at most one second), and a track seen on fewer than three samples is dropped with its boxes, so a sample lists only objects that belong to a track. A photo keeps every box as a one-sample track. Track numbers mean nothing outside the request. The class is the detector's guess and one thing can be split over several tracks or named differently from track to track; consumers judge that. Input uses bilinear scaling to fit 416x416, top-left placement on a tensor padded with 114, BGR NCHW floats in [0,255].
 
 ## Provider and version policy
 
