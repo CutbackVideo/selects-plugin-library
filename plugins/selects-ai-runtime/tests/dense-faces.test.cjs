@@ -95,3 +95,42 @@ test('prefetches four coverage windows, consumes them in order and drains worker
   assert.deepEqual(starts, windows.slice(0, 5).map(w => w.range));
   assert.deepEqual(drained.sort(), [0, 1, 2, 3, 4]);
 });
+
+test('shot detection ignores overlap, brightness flashes and local occlusion on a trimmed editing clock', () => {
+  const { shotBoundaries } = require('../lib/shot-boundaries.cjs');
+  const { observe, starts } = shotBoundaries(10, 25, 10);
+  const w = 64, h = 36;
+  const picture = (fn) => Buffer.from(Array.from({length: w * h * 3},
+    (_, i) => fn(Math.floor(i / 3) % w, Math.floor(i / (3 * w)))));
+  const base = (x, y) => x < w / 2 ? 20 + (y % 10) : 140 + (y % 10);
+  const one = picture(base);
+  const flash = picture((x,y) => base(x,y) + 80);
+  const occluded = picture((x,y) => x > 16 && x < 32 && y > 12 && y < 25 ? 210 : base(x,y));
+  const two = picture((x,y) => 180 - base(x,y));
+  [one, flash, one, occluded, one, two, two].forEach((im, i) => {
+    const time = 10 + i / 25;
+    observe(im,w,h,time);
+    observe(two,w,h,time);
+  });
+  assert.deepEqual(starts,[5]);
+});
+
+test('same-position faces in different shots require independent portrait evidence', async () => {
+  const { analyzeFaces } = require('../lib/analyze-faces.cjs');
+  const fps=24, frameCount=24, startSeconds=.25;
+  const input={analysis:{fps,frameCount},sourceRange:{startSeconds,endSeconds:startSeconds+1}};
+  const samples=Array.from({length: frameCount},(_,index)=>({
+    index,sourceTimeSeconds:startSeconds+index/fps,faces:[face(8,8,8,.99)],
+  }));
+  const actual=await analyzeFaces(input,{
+    shotStarts:[8,16],signal:new AbortController().signal,progress:()=>{},
+    detect:async()=>({model:{},frameSize:{width:32,height:32},samples}),
+    pictureAt:async frame=>{
+      const value=frame>=8 && frame<16 ? [0,1] : [1,0];
+      return {alignedFace:()=>value,signature:()=>Float32Array.from(value),portrait:async()=>undefined};
+    },embed:async x=>x,
+  });
+  assert.deepEqual(actual.shotStarts,[8,16]);
+  assert.deepEqual(actual.appearances.map(({first,boxes,person})=>[first,boxes.length,person]),
+    [[0,8,0],[8,8,1],[16,8,0]]);
+});

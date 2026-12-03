@@ -251,7 +251,7 @@ async function continueFaceCoverage(
     ),
   );
   signal.throwIfAborted();
-  const limit = faceTargetLaneLimit(frames);
+  const limit = faceTargetLaneLimit(source.clipFrameCount ?? frames);
   const occupied = observed.map((boxes, i) => [...boxes, ...guardBoxes[i]]);
   const result = [];
   for (const span of recovered) {

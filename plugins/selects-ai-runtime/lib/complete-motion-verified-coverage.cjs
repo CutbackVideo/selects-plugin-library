@@ -79,7 +79,7 @@ async function completeMotionVerifiedCoverage(
     }
   }
   const result = [];
-  const budget = faceTargetLaneLimit(sourceTimes.length);
+  const budget = faceTargetLaneLimit(source.clipFrameCount ?? sourceTimes.length);
   for (const gap of proposals.slice(0, MAX_CHECKS)) {
     signal.throwIfAborted();
     try {

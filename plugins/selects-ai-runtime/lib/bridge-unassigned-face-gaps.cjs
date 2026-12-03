@@ -209,7 +209,7 @@ async function bridgeUnassignedFaceGaps(
     Math.min(MAX_STEPS, Math.floor(source.fps * MAX_MOVING_SECONDS + 1e-6)),
   );
   const result = [];
-  const budget = faceTargetLaneLimit(sourceTimes.length);
+  const budget = faceTargetLaneLimit(source.clipFrameCount ?? sourceTimes.length);
   const confirmed = [];
   const incoming = new Map();
   const outgoing = new Map();
