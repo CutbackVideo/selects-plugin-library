@@ -2,6 +2,8 @@
 
 const { confirmedPortraitHandoffs } = require("./face-portrait-handoffs.cjs");
 
+const { returningFacePairs } = require("./returning-face-portraits.cjs");
+
 function overlaps(left, right, allowance = 0) {
   let i = 0,
     j = 0;
@@ -105,6 +107,9 @@ function reconcileFaceGroups(tracks, evidence, similarity, frame = {}) {
     const overlap = Math.max(1, Math.floor(0.1 * frame.fps));
     for (const edge of confirmedPortraitHandoffs(tracks, evidence, frame, overlap, similarity, canJoin)) {
       join(edge.before, edge.after, overlap);
+    }
+    for (const [left, right] of returningFacePairs(tracks, evidence, frame, similarity, canJoin)) {
+      join(left, right, 0);
     }
   }
 }

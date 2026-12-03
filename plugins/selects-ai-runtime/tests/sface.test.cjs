@@ -110,3 +110,23 @@ test("a short inset overlap joins only independently sampled, unambiguous faces"
   assert.deepEqual(evaluate([[0, 35, 0], [33, 90, 1], [34, 90, 2]]),
     [[0, true], [1, true], [2, true]]);
 });
+
+test("returning close-ups require independent portraits across shots and no co-visible rival", () => {
+  const { reconcileFaceGroups } = require("../lib/reconcile-face-groups.cjs");
+  function ids(starts, spans, duplicate = false) {
+    const tracks = spans.map(([first, person]) => ({
+      first, person, boxes: Array.from({ length: 24 }, () => [.2,.2,.5,.5]),
+    }));
+    const evidence = tracks.map(t => ({
+      signatureTimes: [t.first / 30, (t.first + (duplicate ? 0 : 12)) / 30],
+      embeddings: [[1], [1]],
+    }));
+    reconcileFaceGroups(tracks, evidence, (a,b) => a[0] * b[0],
+      { fps: 30, width: 640, height: 360, shotStarts: starts });
+    return tracks.map(t => t.person);
+  }
+  assert.deepEqual(ids([60], [[0,0],[90,1]]), [0,0]);
+  assert.deepEqual(ids([], [[0,0],[90,1]]), [0,1]);
+  assert.deepEqual(ids([60], [[0,0],[90,1]], true), [0,1]);
+  assert.deepEqual(ids([60], [[0,0],[90,1],[92,2]]), [0,1,2]);
+});
