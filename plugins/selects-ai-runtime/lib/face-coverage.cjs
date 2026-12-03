@@ -7,13 +7,12 @@ const path = require("node:path");
 const run = promisify(execFile);
 
 // The Vision worker uses the first picture as time zero, just like video.frameTimes.
-async function addFaceCoverage(samples, input, signal) {
+async function readFaceCoverage(input, signal) {
   if (process.platform !== "darwin" || !input.denseFaces || !input.sourceRange)
     return;
   const { startSeconds, endSeconds } = input.sourceRange;
   if (endSeconds - startSeconds > 12) return;
   const worker = path.join(__dirname, "../native/bin/face_coverage");
-  let supplemental;
   try {
     if (await digestFile(worker) !== require("../native/bin-sha256.json").face_coverage)
       throw new Error("Invalid supplemental face coverage worker");
@@ -27,12 +26,16 @@ async function addFaceCoverage(samples, input, signal) {
         maxBuffer: 8 * 1024 * 1024,
       },
     );
-    supplemental = JSON.parse(stdout);
+    return JSON.parse(stdout);
   } catch (error) {
-    signal.throwIfAborted();
+    if (signal.aborted) return;
     process.stderr.write("Supplemental face coverage unavailable\n");
     return;
   }
+}
+
+function mergeFaceCoverage(samples, supplemental) {
+  if (!supplemental) return;
   let index = 0;
   for (const sample of samples) {
     const time = sample.sourceTimeSeconds;
@@ -47,4 +50,4 @@ async function addFaceCoverage(samples, input, signal) {
       sample.coverage = match.faces;
   }
 }
-module.exports = { addFaceCoverage };
+module.exports = { readFaceCoverage, mergeFaceCoverage };

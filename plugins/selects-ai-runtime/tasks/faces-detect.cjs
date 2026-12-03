@@ -1,6 +1,6 @@
 'use strict';
 
-const { addFaceCoverage } = require('../lib/face-coverage.cjs');
+const { readFaceCoverage, mergeFaceCoverage } = require('../lib/face-coverage.cjs');
 const path = require('node:path');
 const { StageTimings } = require('../lib/stage-timings.cjs');
 const { performance } = require('node:perf_hooks');
@@ -39,6 +39,8 @@ async function runFaces(context) {
   let discardedPaddingFaces = 0;
   let previousTime = -Infinity;
   let preprocessing;
+  const coverageController = new AbortController();
+  const coverage = readFaceCoverage(request.input, AbortSignal.any([signal, coverageController.signal]));
   try {
     if (session.inputNames.length !== 1) throw new Error('YuNet requires exactly one input tensor');
     throwIfAborted(signal);
@@ -86,7 +88,8 @@ async function runFaces(context) {
     } finally { await iterator.return?.(); }
     if (samples.length !== total) throw new Error(`Decoded ${samples.length} samples; expected ${total} from source PTS`);
     throwIfAborted(signal);
-    await addFaceCoverage(samples, request.input, signal);
+    mergeFaceCoverage(samples, await coverage);
+    throwIfAborted(signal);
     const faceCount = samples.reduce((sum, sample) => sum + sample.faces.length, 0);
     const preprocessingInfo = {
       kind: 'bilinear-top-left-zero-pad', tensorLayout: 'NCHW', channels: 'BGR', valueRange: [0, 255],
@@ -112,6 +115,8 @@ async function runFaces(context) {
       diagnostics: { provider, modelSha256, preprocessing: preprocessingInfo, discardedPaddingFaces, tracking: false },
     };
   } finally {
+    coverageController.abort();
+    await coverage;
     await timings.measureAsync('modelRelease', () => session.release());
   }
   result.metrics.stageTimings = timings.summary();
