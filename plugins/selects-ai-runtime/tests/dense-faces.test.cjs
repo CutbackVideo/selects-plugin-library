@@ -50,12 +50,15 @@ test('uses a held VFR picture between consecutive detections', async () => {
   const { analyzeFaces } = require('../lib/analyze-faces.cjs');
   const input = { analysis: { fps: 25, frameCount: 5 }, sourceRange: { startSeconds: 0, endSeconds: 0.2 } };
   const samples = [0, 0.04, 0.16].map((sourceTimeSeconds, index) => ({ index, sourceTimeSeconds, faces: [] }));
+  samples[1].faces = [face(8, 8, 8, 0.9)];
   const callbacks = {
     detect: async () => ({ frameSize: { width: 32, height: 32 }, model: {}, samples }),
     pictureAt: async () => null, progress: () => {}, track: async () => null,
     signal: new AbortController().signal,
   };
-  assert.equal((await analyzeFaces(input, callbacks)).observedFaceBoxes.length, 5);
+  const { observedFaceBoxes } = await analyzeFaces(input, callbacks);
+  const held = [[0.25, 0.25, 0.5, 0.5]];
+  assert.deepEqual(observedFaceBoxes, [[], held, held, held, []]);
   samples[2].index++;
   await assert.rejects(analyzeFaces(input, callbacks), /Missing source frame/);
 });
