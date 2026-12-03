@@ -106,7 +106,6 @@ function nativeFaceWindows(input, config, shots, signal) {
     let last;
     async function consume(frame, terminal) {
       const { index, sourceTimeSeconds: time, rgb } = frame;
-      if (!selected(time)) return;
       const sample = { index, sourceTimeSeconds: time, faces: [] };
       const i = samples.push(sample) - 1;
       if (i % 2 && !terminal && last && !cutBetween(last.time, time)) return;
@@ -124,6 +123,9 @@ function nativeFaceWindows(input, config, shots, signal) {
       decoderWaitMs: 0, decodedFrames: 0,
     }, { outputSize: size })) {
       shots.observe(picture.rgb, w, h, picture.sourceTimeSeconds);
+      // The final observation can precede the last decoded picture when the source
+      // frame rate exceeds the sampling rate. Flush the last eligible observation.
+      if (!selected(picture.sourceTimeSeconds)) continue;
       pending.push(picture);
       if (pending.length > 2) await consume(pending.shift(), false);
     }
