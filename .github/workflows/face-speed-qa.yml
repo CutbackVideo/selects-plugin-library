@@ -1,0 +1,34 @@
+name: Face analysis performance QA
+on:
+  push:
+    branches: [codex/qa-faces-speed-20261203]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 5
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Prepare released tools and an eight-second public gallery clip
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue) -or -not (Get-Command ffprobe -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg -y --no-progress --limit-output
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          New-Item -ItemType Directory -Force .bench/before,.bench/cache,.bench/results | Out-Null
+          git archive df1625acc61e50966df56b9b7e04b42b431c8712 -o .bench/old.tar plugins/selects-ai-runtime
+          tar -xf .bench/old.tar -C .bench/before
+          ffmpeg -loglevel error -y -i plugins/ali-abdaal-style/preview.mp4 -t 8 -vf 'fps=24,scale=720:1280' -an -c:v libx264 -threads 3 -preset veryfast -pix_fmt yuv420p .bench/clip.mp4
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node plugins/selects-ai-runtime/prepare.cjs --task faces.analyze --cache .bench/cache --ffmpeg (Get-Command ffmpeg).Source --ffprobe (Get-Command ffprobe).Source --output .bench/config.json
+      - name: Compare complete analysis and time equivalent results
+        run: node .github/bench/face-speed.cjs .bench/before/plugins/selects-ai-runtime plugins/selects-ai-runtime .bench/config.json .bench/clip.mp4 .bench/results
