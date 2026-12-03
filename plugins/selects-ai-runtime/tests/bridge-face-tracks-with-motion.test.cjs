@@ -216,6 +216,25 @@ it("stops before unobserved frames and rejects a recovery with no earlier agreei
   );
   assert.equal(result, tracks);
 });
+it("skips reverse tracking when even the full recovery window cannot corroborate an earlier sighting", async () => {
+  const tracks = [
+    { ...appearance(0, 0), boxes: Array(500).fill(box) },
+    { ...appearance(1, 500), boxes: Array(10).fill(box) },
+  ];
+  let calls = 0;
+  const result = await recoverFaceTrackStarts(
+    tracks,
+    source,
+    async (request) => {
+      calls++;
+      return confirmedTrack(request);
+    },
+    new AbortController().signal,
+    Array.from({ length: 510 }, (_, i) => i / source.fps),
+  );
+  assert.equal(calls, 0);
+  assert.equal(result, tracks);
+});
 it("follows a moving face through a detector gap but stops before an unobserved tracker frame", async () => {
   const step = 0.004;
   const boxes = [0, 1, 2, 3].map((n) =>
@@ -575,4 +594,26 @@ it("recovers backwards into a measured hole after the face returns at a new angl
   });
   assert.equal(gap.boxes.length, 3);
   assert.deepEqual(await recover([]), []);
+});
+
+it("keeps blur lanes in candidate order when parallel checks finish in opposite orders", async () => {
+  const right = [0.7, 0.3, 0.75, 0.4];
+  const tracks = [0, 10].flatMap(first => [box, right].map((face, person) => ({
+    first, person, boxes: Array(5).fill(face),
+  })));
+  async function recover(delayLeft) {
+    const result = await bridgeFaceTracksWithMotion(
+      tracks, { ...source, parallelTracking: true },
+      async request => {
+        if ((request.region.x < 0.5) === delayLeft)
+          await new Promise(resolve => setImmediate(resolve));
+        return confirmedTrack(request);
+      },
+      new AbortController().signal, () => false,
+    );
+    return result.coverageOnly;
+  }
+  const expected = [box, right].map(face => ({ first: 5, boxes: Array(5).fill(face) }));
+  assert.deepEqual(await recover(true), expected);
+  assert.deepEqual(await recover(false), expected);
 });

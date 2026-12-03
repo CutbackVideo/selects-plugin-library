@@ -4,51 +4,73 @@ const { zstdCompress, zstdDecompress, constants } = require("node:zlib");
 const compress = promisify(zstdCompress);
 const decompress = promisify(zstdDecompress);
 
-// Pack each frame separately so backward tracking can read it without inflating its neighbors.
-async function readTrackingBlock(chunks, count, stride, compact) {
-  const frames = [];
-  let size = 0,
-    filled = 0,
-    frame;
+// Only a frame-aligned request can use either indexed pixel store.
+function trackingFrameRange(request, { fps, frameCount }) {
+  const position = request.startSeconds * fps;
+  const start = Math.round(position);
+  if (
+    request.fps !== fps ||
+    !Number.isSafeInteger(start) ||
+    start < 0 ||
+    Math.abs(position - start) > 1e-7 ||
+    start + request.frameCount > frameCount
+  )
+    return;
+  return {
+    first: request.reverse ? start + request.frameCount - 1 : start,
+    step: request.reverse ? -1 : 1,
+  };
+}
+
+async function* splitTrackingFrames(chunks, count, stride) {
+  let frames = 0;
+  let filled = 0;
+  let frame;
   for await (const chunk of chunks) {
     let offset = 0;
     while (offset < chunk.length) {
-      if (frames.length === count)
-        throw Error("Unexpected tracking frame data");
+      if (frames === count) throw Error("Unexpected tracking frame data");
       frame ??= Buffer.allocUnsafeSlow(stride);
       const take = Math.min(stride - filled, chunk.length - offset);
       chunk.copy(frame, filled, offset, offset + take);
       offset += take;
       filled += take;
       if (filled !== stride) continue;
-      let stored = frame;
-      if (compact) {
-        const packed = await compress(frame, {
-          params: { [constants.ZSTD_c_compressionLevel]: -2 },
-          chunkSize: Math.max(64, Math.min(stride, 256 * 1024)),
-        });
-        // zlib can return a slice of a larger slab. Retain only the encoded bytes.
-        stored = Buffer.allocUnsafeSlow(packed.length);
-        packed.copy(stored);
-      } else {
-        frame = undefined;
-      }
-      frames.push(stored);
-      size += stored.length;
+      yield frame;
+      frames++;
+      frame = undefined;
       filled = 0;
     }
   }
-  if (filled || frames.length !== count)
-    throw Error("Incomplete tracking frame block");
-  return {
-    size,
-    frame: compact
-      ? (index) =>
-          decompress(frames[index], {
-            maxOutputLength: stride,
-            chunkSize: Math.max(64, stride + 1),
-          })
-      : (index) => frames[index],
-  };
+  if (filled || frames !== count) throw Error("Incomplete tracking frame block");
 }
-module.exports = { readTrackingBlock };
+
+async function packTrackingFrame(frame) {
+  const packed = await compress(frame, {
+    params: { [constants.ZSTD_c_compressionLevel]: -2 },
+    chunkSize: Math.max(64, Math.min(frame.length, 256 * 1024)),
+  });
+  // Retain only the encoded bytes, without the rest of the zlib slab.
+  const stored = Buffer.allocUnsafeSlow(packed.length);
+  packed.copy(stored);
+  return stored;
+}
+
+function unpackTrackingFrame(frame, stride) {
+  return decompress(frame, {
+    maxOutputLength: stride,
+    chunkSize: Math.max(64, stride + 1),
+  });
+}
+
+function trackingReverseWindowSize(stride) {
+  return Math.max(1, Math.min(96, Math.floor((32 * 1024 * 1024) / stride)));
+}
+
+module.exports = {
+  trackingFrameRange,
+  trackingReverseWindowSize,
+  splitTrackingFrames,
+  packTrackingFrame,
+  unpackTrackingFrame,
+};

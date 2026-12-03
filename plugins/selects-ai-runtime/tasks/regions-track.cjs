@@ -4,9 +4,11 @@ const { stat } = require("node:fs/promises");
 const path = require("node:path");
 const { createInterface } = require("node:readline");
 const { pipeline } = require("node:stream/promises");
+const { startNanoTrack } = require("../lib/nanotrack-worker.cjs");
 const REGION_TRACK_MAX_FRAMES = 1000000;
 
 const { trackingFrameSize } = require("../lib/tracking-frame-size.cjs");
+const { trackingReverseWindowSize } = require("../lib/tracking-frame-block.cjs");
 function exited(child) {
   return new Promise((resolve, reject) => {
     child.once("error", reject);
@@ -46,10 +48,12 @@ function valid(r) {
   );
 }
 
-async function track(ffmpeg, r, signal, progress, cachedFrames) {
+async function track(ffmpeg, r, signal, progress, cachedFrames, pool) {
   if (!valid(r) || !(await stat(r.path)).isFile())
     throw Error("Invalid tracking input");
   signal.throwIfAborted();
+  const controller = pool && new AbortController();
+  if (controller) signal = AbortSignal.any([signal, controller.signal]);
   const { width, height } = trackingFrameSize(
     r.displayWidth,
     r.displayHeight,
@@ -121,10 +125,7 @@ async function track(ffmpeg, r, signal, progress, cachedFrames) {
   ) {
     // Reverse bounded decoded windows while keeping one trajectory alive.
     const limit = reverse
-      ? Math.max(
-          1,
-          Math.min(96, Math.floor((32 * 1024 * 1024) / (width * height * 3))),
-        )
+      ? trackingReverseWindowSize(width * height * 3)
       : frameCount;
     for (let remaining = frameCount; remaining > 0; ) {
       const count = Math.min(limit, remaining);
@@ -137,20 +138,7 @@ async function track(ffmpeg, r, signal, progress, cachedFrames) {
     }
   }
   const startWorker = (x, y, w, h, count) =>
-    spawn(
-      path.join(
-        __dirname,
-        "../native/bin",
-        "selects-nanotrack" + (process.platform === "win32" ? ".exe" : ""),
-      ),
-      [width, height, x, y, w, h, count].map(String),
-      {
-        cwd: path.join(__dirname, "../models"),
-        stdio: ["pipe", "pipe", "ignore"],
-        windowsHide: true,
-        signal,
-      },
-    );
+    startNanoTrack([width, height, x, y, w, h, count], signal);
   if (r.checkAppearance) {
     const { trackManualRegion } = require("../lib/manual-region-tracker.cjs");
     return trackManualRegion(
@@ -163,14 +151,13 @@ async function track(ffmpeg, r, signal, progress, cachedFrames) {
       signal,
     );
   }
-  const tracker = startWorker(x, y, w, h, r.frameCount);
-  const offsets = [],
-    uncertain = [],
-    review = [];
-  let previous = [0, 0, 0, 0],
-    lastObserved = -1;
-  async function readBoxes() {
-    for await (const line of createInterface({ input: tracker.stdout })) {
+  async function readBoxes(lines) {
+    const offsets = [],
+      uncertain = [],
+      review = [];
+    let previous = [0, 0, 0, 0],
+      lastObserved = -1;
+    for await (const line of lines) {
       const i = offsets.length / 4;
       if (i >= r.frameCount) throw Error("Unexpected tracking frame");
       if (line === "-") uncertain.push(i);
@@ -193,19 +180,6 @@ async function track(ffmpeg, r, signal, progress, cachedFrames) {
       offsets.push(...previous);
       if ((i + 1) % 8 === 0 || i + 1 === r.frameCount) progress(i + 1);
     }
-  }
-  try {
-    await Promise.all([
-      exited(tracker),
-      pipeline(
-        cachedFrames?.(r, width, height, frames) ?? frames(),
-        tracker.stdin,
-        {
-          signal,
-        },
-      ),
-      readBoxes(),
-    ]);
     if (offsets.length !== r.frameCount * 4)
       throw Error("Incomplete tracking output");
     return {
@@ -214,12 +188,31 @@ async function track(ffmpeg, r, signal, progress, cachedFrames) {
       review,
       lost: lastObserved === r.frameCount - 1 ? [] : [lastObserved + 1],
     };
+  }
+  const pixels = cachedFrames?.(r, width, height, frames, signal) ?? frames();
+  if (pool) {
+    return pool.track(
+      [width, height, x, y, w, h, r.frameCount],
+      pixels,
+      readBoxes,
+      () => controller.abort(),
+      r,
+    );
+  }
+  const tracker = startWorker(x, y, w, h, r.frameCount);
+  try {
+    const [, , result] = await Promise.all([
+      exited(tracker),
+      pipeline(pixels, tracker.stdin, { signal }),
+      readBoxes(createInterface({ input: tracker.stdout })),
+    ]);
+    return result;
   } finally {
     tracker.kill();
   }
 }
 
-function trackRegion(input, ffmpeg, signal, progress, cachedFrames) {
+function trackRegion(input, ffmpeg, signal, progress, cachedFrames, pool) {
   return track(
     ffmpeg,
     {
@@ -230,6 +223,7 @@ function trackRegion(input, ffmpeg, signal, progress, cachedFrames) {
     signal,
     progress,
     cachedFrames,
+    pool,
   );
 }
 module.exports = { trackRegion };

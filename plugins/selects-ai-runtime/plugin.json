@@ -59,6 +59,7 @@
     "lib/match-face-subjects.cjs",
     "lib/matte-provider.cjs",
     "lib/models.cjs",
+    "lib/nanotrack-worker.cjs",
     "lib/node-runtime-archive.cjs",
     "lib/object-tracks.cjs",
     "lib/observed-face-gaps.cjs",

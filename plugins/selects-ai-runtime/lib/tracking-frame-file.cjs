@@ -1,112 +1,221 @@
 "use strict";
-const { execFile } = require("node:child_process");
+const { collectTool } = require("./process.cjs");
 const fs = require("node:fs/promises");
 const path = require("node:path");
-const { promisify } = require("node:util");
-const run = promisify(execFile);
+const net = require("node:net");
+const { trackingFrameRange } = require("./tracking-frame-block.cjs");
+const { trackingFrameSize } = require("./tracking-frame-size.cjs");
 
-// On Windows, decoding the common tracking size once avoids sending the same
-// BGR pixels through FFmpeg pipes on every short recovery pass.
+// The caller verifies source-relative CFR before enabling indexed reads. Write BGR
+// directly to disk so workers share the decode without retaining video in RAM.
 function trackingFrameFile(input, ffmpeg, directory, signal) {
   const { fps, frameCount } = input.analysis;
-  const file = path.join(directory, "tracking.bgr");
-  let width, height, ready;
-  function prepare(video) {
-    if (ready) return;
-    width = 960;
-    height = Math.round((width * video.height) / video.width);
-    const size = width * height * 3 * frameCount;
-    if (
-      video.width < width ||
-      video.height > video.width ||
-      size > 160 * 1024 * 1024
-    )
-      return;
-    ready = run(
-      ffmpeg,
-      [
-        "-nostdin",
-        "-loglevel",
-        "error",
-        "-protocol_whitelist",
-        "file,pipe",
-        "-format_whitelist",
-        "mov,matroska,webm,avi,mpegts,mxf",
-        "-i",
-        input.source.path,
-        "-map",
-        "0:v:0",
-        "-an",
-        "-sn",
-        "-dn",
-        "-vf",
-        `setpts=PTS-0/TB,fps=${fps}:start_time=0:round=up,scale=${width}:${height}:flags=bilinear`,
-        "-frames:v",
-        String(frameCount),
-        "-pix_fmt",
-        "bgr24",
-        "-f",
-        "rawvideo",
-        file,
-      ],
-      { signal, windowsHide: true },
-    )
-      .then(async () => (await fs.stat(file)).size === size)
-      .catch(() => false);
+  const blocks = new Map();
+  const writers = new AbortController();
+  const writeSignal = AbortSignal.any([signal, writers.signal]);
+  let width, height, stride, blockFrames, slots;
+
+  let fullFileReady;
+  const fullFile = path.join(directory, "source.bgr");
+
+  // Decode once to temporary storage. A worker can seek directly to any
+  // verified CFR frame without copying BGR through two Windows pipes.
+  async function writeFullFile() {
+    const bytes = stride * frameCount;
+    if (input.sourceRange.startSeconds !== 0 || bytes > 16 * 1024 ** 3)
+      return false;
+    // One Windows process at a time may grow a full-clip file. Once its
+    // writer finishes, the next statfs already accounts for the bytes.
+    // The OS releases the named pipe on process exit, including a crash.
+    const lock = net.createServer((socket) => socket.destroy());
+    await new Promise((resolve, reject) => {
+      lock.once("error", reject);
+      lock.listen(String.raw`\\.\pipe\selects-ai-recovery-writer-v1`, resolve);
+    });
+    try {
+      writeSignal.throwIfAborted();
+      const disk = await fs.statfs(directory);
+      if (disk.bavail * disk.bsize < bytes + 8 * 1024 ** 3)
+        return false;
+      return await write(fullFile, 0, frameCount);
+    } finally {
+      await new Promise((resolve) => lock.close(resolve));
+    }
   }
-  function frames(request, w, h, decode, fallback) {
-    const first = Math.round(request.startSeconds * fps);
-    if (
-      !ready ||
-      w !== width ||
-      h !== height ||
-      request.fps !== fps ||
-      Math.abs(request.startSeconds * fps - first) > 1e-7 ||
-      first < 0 ||
-      first + request.frameCount > frameCount
-    )
-      return fallback(request, w, h, decode);
-    const stride = w * h * 3;
+
+  function eligibleRange(request, w, h) {
+    if (blockFrames && w === width && h === height)
+      return trackingFrameRange(request, input.analysis);
+  }
+
+  async function indexFor(request, w, h) {
+    const range = eligibleRange(request, w, h);
+    if (!range) return;
+    fullFileReady ??= writeFullFile().catch(() => false);
+    if (await fullFileReady) return { filename: fullFile, ...range };
+  }
+
+  function prepare(video) {
+    if (blockFrames) return;
+    ({ width, height } = trackingFrameSize(video.width, video.height, {
+      width: 1,
+      height: 1,
+    }));
+    stride = width * height * 3;
+    if (frameCount * stride <= 160 * 1024 * 1024) {
+      blockFrames = frameCount;
+      slots = 1;
+    } else {
+      blockFrames = Math.max(
+        1,
+        Math.min(32, Math.floor((32 * 1024 * 1024) / stride)),
+      );
+      slots = 8;
+    }
+  }
+
+  async function write(file, first, count) {
+    const start = first / fps;
+    const seek = Math.max(0, Math.floor(start) - 1);
+    try {
+      await collectTool(
+        ffmpeg,
+        [
+          "-nostdin",
+          "-loglevel",
+          "error",
+          "-y",
+          "-protocol_whitelist",
+          "file,pipe",
+          "-format_whitelist",
+          "mov,matroska,webm,avi,mpegts,mxf",
+          "-ss",
+          String(seek),
+          "-i",
+          input.source.path,
+          "-map",
+          "0:v:0",
+          "-an",
+          "-sn",
+          "-dn",
+          "-vf",
+          `setpts=PTS-${start - seek}/TB,fps=${fps}:start_time=0:round=up,scale=${width}:${height}:flags=bilinear`,
+          "-frames:v",
+          String(count),
+          "-pix_fmt",
+          "bgr24",
+          "-f",
+          "rawvideo",
+          file,
+        ],
+        { signal: writeSignal, limit: 65536 },
+      );
+      if ((await fs.stat(file)).size === stride * count) return true;
+    } catch {
+      // collectTool has reaped the writer, so even a partial file can be removed.
+    }
+    await fs.rm(file, { force: true }).catch(() => {});
+    return false;
+  }
+
+  function acquire(first) {
+    let block = blocks.get(first);
+    if (block) {
+      blocks.delete(first);
+    } else {
+      let file;
+      if (blocks.size < slots) {
+        file = path.join(directory, `tracking-${blocks.size}.bgr`);
+      } else {
+        // A writer owns its slot until it settles even if its reader cancels.
+        const idle = [...blocks].find(([, b]) => !b.users && !b.writing);
+        if (!idle) return;
+        blocks.delete(idle[0]);
+        file = idle[1].file;
+      }
+      block = { file, users: 0, writing: true };
+      block.ready = write(
+        file,
+        first,
+        Math.min(blockFrames, frameCount - first),
+      ).finally(() => {
+        block.writing = false;
+      });
+    }
+    blocks.set(first, block);
+    block.users++;
+    return block;
+  }
+
+  function frames(request, w, h, decode, fallback, readerSignal = signal) {
+    const range = eligibleRange(request, w, h);
+    if (!range) return fallback(request, w, h, decode, readerSignal);
     async function* read() {
-      let handle,
-        i = 0;
-      try {
-        if (await ready) {
-          handle = await fs.open(file);
-          for (; i < request.frameCount; i++) {
-            signal.throwIfAborted();
-            const frame =
-              first + (request.reverse ? request.frameCount - i - 1 : i);
+      const { step } = range;
+      let frame = range.first;
+      let remaining = request.frameCount;
+      while (remaining) {
+        readerSignal.throwIfAborted();
+        const start = Math.floor(frame / blockFrames) * blockFrames;
+        const block = acquire(start);
+        if (!block) break;
+        let handle;
+        try {
+          if (!(await block.ready)) break;
+          handle = await fs.open(block.file);
+          while (remaining && frame >= start && frame < start + blockFrames) {
+            readerSignal.throwIfAborted();
             const bytes = Buffer.allocUnsafeSlow(stride);
             for (let offset = 0; offset < stride; ) {
               const { bytesRead } = await handle.read(
                 bytes,
                 offset,
                 stride - offset,
-                frame * stride + offset,
+                (frame - start) * stride + offset,
               );
               if (!bytesRead) throw Error("Incomplete tracking frame");
               offset += bytesRead;
             }
+            frame += step;
+            remaining--;
             yield bytes;
           }
+        } catch {
+          readerSignal.throwIfAborted();
+          break;
+        } finally {
+          try {
+            await handle?.close();
+          } finally {
+            block.users--;
+          }
         }
-      } catch {
-        signal.throwIfAborted();
-      } finally {
-        await handle?.close();
       }
-      if (i < request.frameCount) {
-        signal.throwIfAborted();
-        yield* decode(
-          (request.reverse ? first : first + i) / fps,
-          request.frameCount - i,
-          request.reverse,
-        );
+      if (remaining) {
+        readerSignal.throwIfAborted();
+        const startSeconds = request.reverse ? request.startSeconds : frame / fps;
+        const rest = { ...request, startSeconds, frameCount: remaining };
+        yield* fallback(rest, w, h, decode, readerSignal) ??
+          decode(startSeconds, remaining, request.reverse);
       }
     }
     return read();
   }
-  return { prepare, frames, finished: () => ready };
+  function finished() {
+    return Promise.all([
+      fullFileReady,
+      ...[...blocks.values()].map((b) => b.ready),
+    ]);
+  }
+  return {
+    indexFor,
+    prepare,
+    frames,
+    finished,
+    close() {
+      writers.abort();
+      return finished();
+    },
+  };
 }
 module.exports = { trackingFrameFile };

@@ -12,6 +12,7 @@ const { faceEmbedding } = require("../lib/sface.cjs");
 const { portraitFrame } = require("../lib/portrait-evidence.cjs");
 const { trackingFrameCache } = require("../lib/tracking-frame-cache.cjs");
 const { trackingFrameFile } = require("../lib/tracking-frame-file.cjs");
+const { nanoTrackPool } = require("../lib/nanotrack-worker.cjs");
 const { trackRegion } = require("./regions-track.cjs");
 const { writeJson } = require("../lib/files.cjs");
 const { deflateSync, crc32 } = require("node:zlib");
@@ -38,11 +39,20 @@ function portraitPng(rgb) {
     ]).toString("base64")
   );
 }
+// FFmpeg stores individual seek times in microseconds. When the source tick is
+// coarser, frame / fps rounds back to the same integer PTS as the window read.
+// The caller also verifies every timestamp against the requested editing clock.
+function exactPortraitClock(video, fps) {
+  if (!video || video.rotation !== 0) return false;
+  const [tick, rate] = video.timeBase.split("/").map(Number);
+  const [num, den] = (video.averageFrameRate ?? "").split("/").map(Number);
+  return tick / rate > 2e-6 && num / den === fps;
+}
 async function analyze(request, config, outputDir, signal, emitProgress) {
   const { input } = request,
     { fps, frameCount } = input.analysis;
   const ort = require(config.ortModule);
-  const cache = trackingFrameCache(input, signal);
+  const cache = trackingFrameCache(input, signal, process.platform === "win32");
   const windows = [];
   let width, height;
   async function pictureAt(frame) {
@@ -81,11 +91,16 @@ async function analyze(request, config, outputDir, signal, emitProgress) {
       ? trackingFrameFile(input, config.tools.ffmpeg, scratch, signal)
       : undefined;
   const frames = frameFile
-    ? (r, w, h, decode) =>
+    ? (r, w, h, decode, readerSignal) =>
         cache.frameAligned
-          ? frameFile.frames(r, w, h, decode, cache.frames)
-          : cache.frames(r, w, h, decode)
+          ? frameFile.frames(r, w, h, decode, cache.frames, readerSignal)
+          : cache.frames(r, w, h, decode, readerSignal)
     : cache.frames;
+  const pool = nanoTrackPool(
+    signal,
+    frameFile &&
+      ((r, w, h) => cache.frameAligned && frameFile.indexFor(r, w, h)),
+  );
   let recognizer;
   try {
     recognizer = await createVerifiedModelSession(ort, config.models.sface, {
@@ -95,7 +110,7 @@ async function analyze(request, config, outputDir, signal, emitProgress) {
     });
     return await analyzeFaces(input, {
       embed: (pixels) => faceEmbedding(ort, recognizer, pixels),
-      parallelTracking: process.platform === "win32",
+      parallelTracking: true,
       signal,
       progress: (completed) =>
         emitProgress({ step: "faces.analyze", completed, total: frameCount }),
@@ -118,6 +133,7 @@ async function analyze(request, config, outputDir, signal, emitProgress) {
         });
         cache.observe(video);
         windows.push({ req, video });
+        if (cache.frameAligned) frameFile?.prepare(windows[0].video);
         ({ width, height } = video);
         await runFaces({
           request: req,
@@ -128,21 +144,35 @@ async function analyze(request, config, outputDir, signal, emitProgress) {
           signal,
           emitProgress: () => {},
           frames: () =>
-            decodeFrames(config, req, video, signal, () => {}, {
-              decoderWaitMs: 0,
-              decodedFrames: 0,
-            }),
+            decodeFrames(
+              config,
+              req,
+              video,
+              signal,
+              () => {},
+              {
+                decoderWaitMs: 0,
+                decodedFrames: 0,
+              },
+              { reuseFrameBuffer: process.platform === "win32" },
+            ),
         });
         return JSON.parse(
           await fs.readFile(path.join(scratch, "faces.json"), "utf8"),
         );
       },
       async *readPictures(frames) {
-        if (!cache.frameAligned) {
+        if (
+          !cache.frameAligned ||
+          (!Number.isInteger(fps) &&
+            !(
+              process.platform === "win32" &&
+              exactPortraitClock(windows[0]?.video, fps)
+            ))
+        ) {
           for (const frame of frames) yield [frame, await pictureAt(frame)];
           return;
         }
-        if (frames.length) frameFile?.prepare(windows[0].video);
         const pending = frames.sort((a, b) => a - b);
         let next = 0;
         for (const { req, video } of windows) {
@@ -183,15 +213,22 @@ async function analyze(request, config, outputDir, signal, emitProgress) {
           signal,
           () => {},
           frames,
+          pool,
         ).catch((error) => {
           signal.throwIfAborted();
           return null;
         }),
     });
   } finally {
-    await recognizer?.release();
-    await frameFile?.finished();
-    await fs.rm(scratch, { recursive: true, force: true });
+    try {
+      await Promise.all([pool.close(), frameFile?.close()]);
+    } finally {
+      try {
+        await recognizer?.release();
+      } finally {
+        await fs.rm(scratch, { recursive: true, force: true });
+      }
+    }
   }
 }
 module.exports = { analyze };
