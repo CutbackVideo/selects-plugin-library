@@ -6,9 +6,15 @@ const { createInterface } = require("node:readline");
 const { pipeline } = require("node:stream/promises");
 const { startNanoTrack } = require("../lib/nanotrack-worker.cjs");
 const REGION_TRACK_MAX_FRAMES = 1000000;
+const {
+  countSamples,
+  expandSamples,
+} = require("../lib/manual-tracking-samples.cjs");
 
 const { trackingFrameSize } = require("../lib/tracking-frame-size.cjs");
-const { trackingReverseWindowSize } = require("../lib/tracking-frame-block.cjs");
+const {
+  trackingReverseWindowSize,
+} = require("../lib/tracking-frame-block.cjs");
 function exited(child) {
   return new Promise((resolve, reject) => {
     child.once("error", reject);
@@ -69,14 +75,26 @@ async function track(ffmpeg, r, signal, progress, cachedFrames, pool) {
     1,
     Math.min(height - y, Math.round(r.region.height * height)),
   );
+  const stride = r.checkAppearance
+    ? Math.min(6, Math.max(1, Math.round(r.fps / 10)))
+    : 1;
   // Decode a short lead-in so fractional trim points include the frame already on screen.
-  async function* decode(startSeconds, count, reverse) {
+  async function* decode(startSeconds, count, reverse, sampleOffset = 0) {
+    const sampleCount = countSamples(sampleOffset, count, r.frameCount, stride);
+    if (!sampleCount) return;
     const seek = Math.max(0, Math.floor(startSeconds) - 1);
+    const scale = "scale=" + width + ":" + height + ":flags=bilinear";
     const filter = [
       "setpts=PTS-" + (startSeconds - seek) + "/TB",
       "fps=" + r.fps + ":start_time=0:round=up",
-      "scale=" + width + ":" + height + ":flags=bilinear",
+      ...(stride === 1 || reverse ? [scale] : []),
       ...(reverse ? ["trim=end_frame=" + count, "reverse"] : []),
+      ...(stride > 1
+        ? [
+            `select=not(mod(n+${sampleOffset}\\,${stride}))+eq(n+${sampleOffset}\\,${r.frameCount - 1})`,
+            ...(reverse ? [] : [scale]),
+          ]
+        : []),
     ].join(",");
     const decoder = spawn(
       ffmpeg,
@@ -100,7 +118,8 @@ async function track(ffmpeg, r, signal, progress, cachedFrames, pool) {
         "-vf",
         filter,
         "-frames:v",
-        String(count),
+        String(sampleCount),
+        ...(stride > 1 ? ["-fps_mode", "passthrough"] : []),
         "-pix_fmt",
         "bgr24",
         "-f",
@@ -134,6 +153,7 @@ async function track(ffmpeg, r, signal, progress, cachedFrames, pool) {
         startSeconds + (reverse ? remaining / r.fps : 0),
         count,
         reverse,
+        frameCount - remaining - count,
       );
     }
   }
@@ -141,15 +161,16 @@ async function track(ffmpeg, r, signal, progress, cachedFrames, pool) {
     startNanoTrack([width, height, x, y, w, h, count], signal);
   if (r.checkAppearance) {
     const { trackManualRegion } = require("../lib/manual-region-tracker.cjs");
-    return trackManualRegion(
+    const sampled = await trackManualRegion(
       frames(),
       width,
       height,
-      r,
+      { ...r, frameCount: countSamples(0, r.frameCount, r.frameCount, stride) },
       startWorker,
-      progress,
+      (n) => progress(Math.min(r.frameCount, (n - 1) * stride + 1)),
       signal,
     );
+    return expandSamples(sampled, r.frameCount, stride);
   }
   async function readBoxes(lines) {
     const offsets = [],

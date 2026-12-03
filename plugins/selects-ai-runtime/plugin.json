@@ -56,6 +56,8 @@
     "lib/independent-face-coverage.cjs",
     "lib/interpolate-face-guard-gaps.cjs",
     "lib/manual-region-tracker.cjs",
+    "lib/manual-shot-continuity.cjs",
+    "lib/manual-tracking-samples.cjs",
     "lib/match-face-subjects.cjs",
     "lib/matte-provider.cjs",
     "lib/models.cjs",

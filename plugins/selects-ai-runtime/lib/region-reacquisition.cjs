@@ -14,7 +14,8 @@ function describe(image, rect) {
     (b - t) * image.h < 4
   )
     return;
-  const values = new Float32Array(SIDE * SIDE);
+  const values = new Float32Array(SIDE * SIDE),
+    histogram = new Uint8Array(9);
   let sum = 0,
     squares = 0;
   for (let y = 0; y < SIDE; y++) {
@@ -39,6 +40,7 @@ function describe(image, rect) {
         ),
       );
       const v = image.gray[row + col];
+      if (image.colors) histogram[image.colors[row + col]]++;
       values[y * SIDE + x] = v;
       sum += v;
       squares += v * v;
@@ -48,7 +50,7 @@ function describe(image, rect) {
     norm = Math.sqrt(Math.max(0, squares - sum * mean));
   if (norm < 50) return;
   for (let i = 0; i < values.length; i++) values[i] = (values[i] - mean) / norm;
-  return { values, mean };
+  return { values, mean, histogram };
 }
 function similarity(a, b) {
   if (!a || !b) return -1;
@@ -101,49 +103,66 @@ function localMatch(image, last, refs, minimum) {
 function regionAppearanceGuard(image, seed) {
   const anchor = describe(image, seed);
   if (!anchor) return;
+  const trusted = [anchor];
+  const hasColor = Boolean(image.colors);
+  function sharedColor(a, b) {
+    if (!hasColor) return 1;
+    let overlap = 0;
+    for (let i = 0; i < 9; i++)
+      overlap += Math.min(a.histogram[i], b.histogram[i]);
+    return overlap / (SIDE * SIDE);
+  }
   let last = seed,
     recent = anchor,
-    lost = 0,
-    local = false,
+    baseline = 0.75,
+    weak = 0,
     age = 0;
-  // Keep the seed alongside recent confirmed views so a transient obstruction
-  // cannot immediately replace the entire appearance history.
-  const trusted = [anchor];
+  // Only a sudden change from a stable view is evidence of disappearance.
+  // A fast-moving object can have low correlation even on consecutive frames.
   return function locate(image, raw) {
     age++;
-    const valid = raw && raw[2] > raw[0] && raw[3] > raw[1];
-    const patch = valid ? describe(image, raw) : undefined;
-    const stable = patch
-      ? Math.max(...trusted.map((ref) => similarity(ref, patch)))
-      : -1;
+    const patch = raw && describe(image, raw);
     const previous = similarity(recent, patch);
-    const near = valid && overlap(raw, last) > 0.12;
-    let box;
+    const stable = Math.max(...trusted.map((ref) => similarity(ref, patch)));
+    const sudden = previous < Math.min(0.35, baseline - 0.48) && stable < 0.44;
+    const color = patch
+      ? Math.max(...trusted.map((ref) => sharedColor(ref, patch)))
+      : 0;
+    const confirms = stable > Math.max(0.35, Math.min(0.72, baseline - 0.2));
     if (
-      valid &&
-      ((near && !lost && (stable >= 0.4 || previous >= 0.55)) ||
-        (stable >= 0.78 && near))
+      patch &&
+      color >= 0.4 &&
+      ((!weak && !sudden && overlap(raw, last) > 0.04) || confirms)
     ) {
-      box = raw;
-      local = false;
-      if (!lost && near && previous > 0.66 && age % 8 === 0) {
-        if (trusted.length >= 6) trusted.splice(1, 1);
+      if (!weak) baseline = baseline * 0.75 + previous * 0.25;
+      if (
+        !weak &&
+        previous > 0.55 &&
+        stable > 0.5 &&
+        sharedColor(anchor, patch) >= 0.53 &&
+        age % 5 === 0
+      ) {
+        if (trusted.length >= 8) trusted.splice(1, 1);
         trusted.push(patch);
       }
-    } else if (!lost || lost % 4 === 0) {
-      // A lost tracker can stay locked on the background. Search near the last
-      // confirmed target and require a distinct match before reseeding.
-      box = localMatch(image, last, trusted, lost || !local ? 0.75 : 0.64);
-      if (box) local = true;
+      last = raw;
+      recent = patch;
+      weak = 0;
+      return raw;
     }
-    if (!box) {
-      lost++;
-      return;
+    weak++;
+    if (weak === 1 || weak % 3 === 0) {
+      const found = localMatch(image, last, trusted, 0.77);
+      if (found) {
+        const match = describe(image, found);
+        if (match && trusted.some((ref) => sharedColor(ref, match) >= 0.5)) {
+          last = found;
+          recent = match;
+          weak = 0;
+          return found;
+        }
+      }
     }
-    lost = 0;
-    last = box;
-    recent = box === raw ? patch : describe(image, box);
-    return box;
   };
 }
 module.exports = { regionAppearanceGuard };
