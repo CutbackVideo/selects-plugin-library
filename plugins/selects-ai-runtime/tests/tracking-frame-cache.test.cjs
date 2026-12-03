@@ -2,7 +2,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { trackingFrameCache } = require("../lib/tracking-frame-cache.cjs");
 
-function cacheFor(pts, fps = 24, timeBase = "1/24") {
+function cacheFor(pts, fps = 24, timeBase = "1/24000") {
   const input = {
     analysis: { fps, frameCount: 24 },
     sourceRange: { startSeconds: 0 },
@@ -19,7 +19,7 @@ function cacheFor(pts, fps = 24, timeBase = "1/24") {
 const frames = Array.from({ length: 24 }, (_, i) => i);
 
 test("overlapping forward and reverse trajectories reuse decoded frames at the same resolution", async () => {
-  const cache = cacheFor(frames);
+  const cache = cacheFor(frames.map(frame => frame * 1000));
   const starts = [];
   async function* decode(time, count, reverse) {
     assert.equal(reverse, false);
@@ -70,8 +70,8 @@ test("fractional rates reuse frames only with exact constant PTS spacing", async
 
 test("container offsets require an aligned video clock and an explicit opt-in", () => {
   const video = {
-    rotation: 0, timestampOriginPts: 48, formatStartTime: 2,
-    timeBase: "1/24", framePts: frames,
+    rotation: 0, timestampOriginPts: 48000, formatStartTime: 2,
+    timeBase: "1/24000", framePts: frames.map(frame => frame * 1000),
   };
   const input = { analysis: { fps: 24, frameCount: 24 }, sourceRange: { startSeconds: 0 } };
   function aligned(changes, allowOffset = true) {
@@ -83,7 +83,7 @@ test("container offsets require an aligned video clock and an explicit opt-in", 
   assert.equal(aligned({}, false), false);
   assert.equal(aligned({ formatStartTime: 1.99 }), false);
   assert.equal(aligned({ rotation: 90 }), false);
-  assert.equal(aligned({ framePts: frames.filter(frame => frame !== 5) }), false);
+  assert.equal(aligned({ framePts: video.framePts.filter(pts => pts !== 5000) }), false);
 });
 
 test("irregular or incomplete timestamps use the original decoder", () => {
@@ -93,7 +93,7 @@ test("irregular or incomplete timestamps use the original decoder", () => {
     [0, 0, ...frames.slice(1)],
   ]) {
     assert.equal(
-      cacheFor(pts).frames({ startSeconds: 0, fps: 24, frameCount: 1 }, 1, 1),
+      cacheFor(pts.map(frame => frame * 1000)).frames({ startSeconds: 0, fps: 24, frameCount: 1 }, 1, 1),
       undefined,
     );
   }
@@ -215,4 +215,66 @@ test("disk-backed recovery shares forward and reverse reads across block boundar
     (await fs.readdir(dir)).filter((f) => f.endsWith(".bgr")).length,
     2,
   );
+});
+
+test("one-tick clips use per-request decoding at a rounded trim", async (t) => {
+  const run = require("node:util").promisify(require("node:child_process").execFile);
+  const fs = require("node:fs/promises");
+  const path = require("node:path");
+  const { probeVideo } = require("../lib/video.cjs");
+  const ffmpeg = process.env.FFMPEG ?? "ffmpeg";
+  const ffprobe = process.env.FFPROBE ?? "ffprobe";
+  try {
+    await Promise.all([run(ffmpeg, ["-version"]), run(ffprobe, ["-version"])]);
+  } catch (error) {
+    if (error.code === "ENOENT") return t.skip("FFmpeg tools unavailable");
+    throw error;
+  }
+  const dir = await fs.mkdtemp(path.join(require("node:os").tmpdir(), "trim-clock-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "coarse.mp4");
+  await run(ffmpeg, ["-v", "error", "-f", "lavfi", "-i", "testsrc2=size=96x64:rate=24",
+    "-frames:v", "24", "-c:v", "mpeg4", "-video_track_timescale", "24", "-output_ts_offset", "2", file]);
+  const input = { source: { path: file }, sourceRange: { startSeconds: 0, endSeconds: 1 },
+    analysis: { fps: 24, frameCount: 24 } };
+  const { signal } = new AbortController();
+  const video = await probeVideo({ tools: { ffprobe } }, { task: "faces.detect", input }, signal);
+  const cache = trackingFrameCache(input, signal, true);
+  cache.observe(video);
+  const request = { startSeconds: 5 / 24, frameCount: 3, fps: 24 };
+  assert.equal(cache.frameAligned, false);
+  assert.equal(cache.frames(request, 96, 64), undefined);
+  async function pixels(startSeconds, count) {
+    const { stdout } = await run(ffmpeg, ["-v", "error", "-ss", "0", "-i", file, "-vf",
+      `setpts=PTS-${startSeconds}/TB,fps=24:start_time=0:round=up,scale=96:64:flags=bilinear`,
+      "-frames:v", String(count), "-pix_fmt", "bgr24", "-f", "rawvideo", "pipe:1"], { encoding: "buffer" });
+    return stdout;
+  }
+  const [whole, trimmed] = await Promise.all([pixels(0, 12), pixels(request.startSeconds, 3)]);
+  const stride = 96 * 64 * 3;
+  assert.equal(trimmed.length, 3 * stride);
+  assert.equal(trimmed.equals(whole.subarray(5 * stride, 8 * stride)), false);
+});
+
+test("an incomplete disk block is removed before fallback reads", async (t) => {
+  const fs = require("node:fs/promises");
+  const path = require("node:path");
+  const { trackingFrameFile } = require("../lib/tracking-frame-file.cjs");
+  const dir = await fs.mkdtemp(path.join(require("node:os").tmpdir(), "partial-block-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const block = path.join(dir, "tracking-0.bgr");
+  await fs.writeFile(block, Buffer.alloc(16));
+  const cache = trackingFrameFile({ source: { path: path.join(dir, "missing.mp4") },
+    analysis: { fps: 24, frameCount: 24 } }, path.join(dir, "missing-decoder"), dir, new AbortController().signal);
+  cache.prepare({ width: 64, height: 48 });
+  let fallbackUsed = false;
+  const fallback = async function* () {
+    fallbackUsed = true;
+    await assert.rejects(fs.stat(block), { code: "ENOENT" });
+    yield Buffer.alloc(64 * 48 * 3);
+  };
+  for await (const frame of cache.frames({ startSeconds: 0, frameCount: 1, fps: 24 }, 64, 48, null, fallback))
+    assert.equal(frame.length, 64 * 48 * 3);
+  assert.ok(fallbackUsed);
+  await cache.close();
 });

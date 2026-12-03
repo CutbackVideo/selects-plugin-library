@@ -25,7 +25,9 @@ function trackingFrameCache(input, signal, allowContainerOffset = false) {
       !alignedOrigin ||
       input.sourceRange.startSeconds !== 0 ||
       !Number.isSafeInteger(frameDuration) ||
-      frameDuration < 1 ||
+      // At one tick per frame, FFmpeg can round a per-request setpts trim
+      // to the adjacent picture. A whole-clip index cannot reproduce it.
+      ticksPerFrame < 2 ||
       den / frameDuration !== fps
     ) {
       verified = -Infinity;

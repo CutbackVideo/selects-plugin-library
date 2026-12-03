@@ -108,8 +108,8 @@ function nanoTrackPool(signal, indexFor) {
     workers.add(worker);
     try {
       const result = await worker.track(args, frames, readBoxes, cancel, index);
-      if (idle.length < 3) idle.push(worker);
-      else await stop(worker);
+      idle.push(worker);
+      if (idle.length > 3) await stop(idle.shift());
       return result;
     } catch (error) {
       await stop(worker);

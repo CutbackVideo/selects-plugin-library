@@ -2,6 +2,7 @@
 const { collectTool } = require("./process.cjs");
 const fs = require("node:fs/promises");
 const path = require("node:path");
+const net = require("node:net");
 const { trackingFrameSize } = require("./tracking-frame-size.cjs");
 
 // The caller verifies source-relative CFR before enabling indexed reads. Write BGR
@@ -28,10 +29,23 @@ function trackingFrameFile(input, ffmpeg, directory, signal) {
     fullFileReady = (async () => {
       if (input.sourceRange.startSeconds !== 0 || bytes > 16 * 1024 ** 3)
         return false;
-      const disk = await fs.statfs(directory);
-      if (disk.bavail * disk.bsize < bytes + 8 * 1024 ** 3)
-        return false;
-      return write(fullFile, 0, frameCount, size.width, size.height);
+      // One Windows process at a time may grow a full-clip file. Once its
+      // writer finishes, the next statfs already accounts for the bytes.
+      // The OS releases the named pipe on process exit, including a crash.
+      const lock = net.createServer((socket) => socket.destroy());
+      await new Promise((resolve, reject) => {
+        lock.once("error", reject);
+        lock.listen(String.raw`\\.\pipe\selects-ai-recovery-writer-v1`, resolve);
+      });
+      try {
+        writeSignal.throwIfAborted();
+        const disk = await fs.statfs(directory);
+        if (disk.bavail * disk.bsize < bytes + 8 * 1024 ** 3)
+          return false;
+        return await write(fullFile, 0, frameCount, size.width, size.height);
+      } finally {
+        await new Promise((resolve) => lock.close(resolve));
+      }
     })().catch(() => false);
   }
 
@@ -116,10 +130,12 @@ function trackingFrameFile(input, ffmpeg, directory, signal) {
         ],
         { signal: writeSignal, limit: 65536 },
       );
-      return (await fs.stat(file)).size === w * h * 3 * count;
+      if ((await fs.stat(file)).size === w * h * 3 * count) return true;
     } catch {
-      return false;
+      // collectTool has reaped the writer, so even a partial file can be removed.
     }
+    await fs.rm(file, { force: true }).catch(() => {});
+    return false;
   }
 
   function acquire(first) {

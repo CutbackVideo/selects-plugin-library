@@ -131,8 +131,8 @@ async function analyze(request, config, outputDir, signal, emitProgress) {
           toolCalls: 0,
           toolMilliseconds: 0,
         });
-        const contiguous = cache.observe(video);
-        if (contiguous && !windows.length) frameFile?.prefetch(video);
+        cache.observe(video);
+        if (cache.frameAligned) frameFile?.prefetch(video);
         windows.push({ req, video });
         ({ width, height } = video);
         await runFaces({
