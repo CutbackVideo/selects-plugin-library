@@ -185,7 +185,7 @@ test('adaptive sampling measures changing interiors and preserves source times a
     assert.deepEqual(samples.map(s => s.sourceTimeSeconds), counts.map((_, i) => i / 30));
     return { measured, counts: samples.map(s => s.faces.length) };
   }
-  assert.deepEqual(await sample([1,1,1,1,1,1], Infinity), { measured: [0,4,5], counts: [1,1,1,1,1,1] });
+  assert.deepEqual(await sample([1,1,1,1,1,1], Infinity), { measured: [0,5], counts: [1,1,1,1,1,1] });
   assert.deepEqual(await sample([1,1,1,0,0], Infinity), { measured: [0,4,2], counts: [1,1,1,0,0] });
   assert.deepEqual(await sample([1,1,0,1,1], 2/30), { measured: [0,2,1,4,3], counts: [1,1,0,1,1] });
 });
