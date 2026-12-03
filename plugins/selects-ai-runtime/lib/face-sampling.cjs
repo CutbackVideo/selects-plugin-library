@@ -10,8 +10,10 @@ function faceParameters(request) {
   const range = input?.sourceRange;
   const sampleEverySeconds = input?.sampleEverySeconds ?? 0.5;
   const scoreThreshold = input?.scoreThreshold ?? 0.8;
+  const denseFaces = input?.denseFaces;
+  if (denseFaces !== undefined && typeof denseFaces !== 'boolean') throw new Error('denseFaces must be a boolean');
   if (input?.source?.kind === 'image') {
-    if (range !== undefined || input.sampleEverySeconds !== undefined) throw new Error('Image input cannot have sourceRange or video sampling options');
+    if (range !== undefined || input.sampleEverySeconds !== undefined || denseFaces !== undefined) throw new Error('Image input cannot have sourceRange or video sampling options');
     if (!Number.isFinite(scoreThreshold) || scoreThreshold < 0 || scoreThreshold > 1) throw new Error('scoreThreshold must be in [0, 1]');
     return { scoreThreshold };
   }
@@ -21,7 +23,7 @@ function faceParameters(request) {
   }
   if (!Number.isFinite(sampleEverySeconds) || sampleEverySeconds <= 0) throw new Error('sampleEverySeconds must be positive');
   if (!Number.isFinite(scoreThreshold) || scoreThreshold < 0 || scoreThreshold > 1) throw new Error('scoreThreshold must be in [0, 1]');
-  return { sourceRange: { startSeconds: range.startSeconds, endSeconds: range.endSeconds }, sampleEverySeconds, scoreThreshold };
+  return { sourceRange: { startSeconds: range.startSeconds, endSeconds: range.endSeconds }, sampleEverySeconds, scoreThreshold, ...(denseFaces === true ? { denseFaces } : {}) };
 }
 
 // Use actual source PTS, choosing the first available frame at/after each sample

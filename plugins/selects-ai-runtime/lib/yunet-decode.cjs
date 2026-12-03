@@ -33,6 +33,32 @@ function rgbToLetterboxBlob(rgb, width, height, out) {
   data.fill(0);
   const scaleX = width / contentWidth;
   const scaleY = height / contentHeight;
+  // With an integral shrink, every output pixel has the same fractional
+  // position: a source pixel for odd steps, the middle of four for even steps.
+  if (scaleX === scaleY && Number.isInteger(scaleX)) {
+    const step = scaleX, inset = Math.floor((step - 1) / 2);
+    const rowStride = width * 3;
+    for (let y = 0; y < contentHeight; y++) {
+      let src = (y * step + inset) * rowStride + inset * 3;
+      const end = y * size + contentWidth;
+      if (step % 2 === 1) {
+        for (let dst = y * size; dst < end; dst++, src += step * 3) {
+          data[dst] = rgb[src + 2];
+          data[plane + dst] = rgb[src + 1];
+          data[2 * plane + dst] = rgb[src];
+        }
+      } else {
+        for (let dst = y * size; dst < end; dst++, src += step * 3) {
+          const bottom = src + rowStride;
+          for (let c = 0; c < 3; c++) {
+            const sum = rgb[src+c] + rgb[src+3+c] + rgb[bottom+c] + rgb[bottom+3+c];
+            data[(2-c)*plane+dst] = (sum + 2) >>> 2;
+          }
+        }
+      }
+    }
+    return { data, width: size, height: size, contentWidth, contentHeight, scaleX, scaleY };
+  }
   for (let y = 0; y < contentHeight; y += 1) {
     const sy = Math.max(0, Math.min(height - 1, (y + 0.5) * scaleY - 0.5));
     const y0 = Math.floor(sy), y1 = Math.min(height - 1, y0 + 1), fy = sy - y0;

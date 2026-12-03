@@ -1,3 +1,7 @@
+import analysis from '../lib/analyze-faces.cjs';
+import portraits from '../lib/portrait-evidence.cjs';
+import followRegion from '../lib/follow-region.cjs';
+import regionTrack from '../lib/web-region-track.cjs';
 // Web runtime contract v1 for selects-ai-runtime: faces.detect,
 // speakers.detect and person.matte in a browser.
 //
@@ -38,6 +42,8 @@
 // and receives { files: { <detections|manifest>: { name, mediaType, json } }, metrics, diagnostics }.
 import yunetDecode from '../lib/yunet-decode.cjs';
 import faceSampling from '../lib/face-sampling.cjs';
+import denseFaceDetection from '../lib/dense-faces.cjs';
+import sface from '../lib/sface.cjs';
 import runtimeAssets from '../lib/runtime-assets.cjs';
 import speakerWindow from '../lib/speaker-window.cjs';
 import speakerTime from '../lib/speaker-time.cjs';
@@ -48,6 +54,7 @@ import constantFrameRateClock from '../lib/constant-frame-rate.cjs';
 
 const { YUNET_INPUT_SIZE, rgbToLetterboxBlob, decodeYuNet, mapFaceToDisplay } = yunetDecode;
 const { faceParameters, sampleSelector } = faceSampling;
+const { detectDenseFaces } = denseFaceDetection;
 const { speakerWindows, speakerAnalysisSize, scoreSpeakerWindow, newSpeakerState, speakersOutput } = speakerWindow;
 const { padRvmModelBytes, TRANSFORM_VERSION, GRAPH_OPTIMIZATION_LEVEL } = rvmConvPadding;
 const { RVM_INPUTS, rvmSessionOptions, validateGpuFirstResult, dispatchShape } = webgpuRvmSession;
@@ -55,7 +62,7 @@ const { encodeGrayPng } = grayPng;
 const { constantFrameRate } = constantFrameRateClock;
 
 export const contractVersion = 1;
-export const tasks = Object.freeze(['faces.detect', 'speakers.detect', 'person.matte']);
+export const tasks = Object.freeze(['faces.detect', 'speakers.detect', 'person.matte', 'regions.follow', 'regions.track', 'faces.analyze']);
 
 const YUNET = runtimeAssets.MODELS['faces.detect'];
 const LIGHT_ASD = runtimeAssets.MODELS['speakers.detect'];
@@ -66,6 +73,7 @@ const ORT_DIST = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${runtimeAssets.O
 // The single-file WASM build embeds its Emscripten glue, so only the module and
 // its WebAssembly binary are fetched. Both match the npm registry tarball.
 export const assets = Object.freeze({
+  sface: Object.freeze({ url: runtimeAssets.MODELS['faces.analyze'].url, size: runtimeAssets.MODELS['faces.analyze'].size, sha256: runtimeAssets.MODELS['faces.analyze'].sha256 }),
   yunet: Object.freeze({ url: YUNET.url, size: YUNET.size, sha256: YUNET.sha256 }),
   // Bundled with the plugin, as on desktop; read from the installed package.
   lightAsd: Object.freeze({ path: LIGHT_ASD.bundled, size: LIGHT_ASD.size, sha256: LIGHT_ASD.sha256 }),
@@ -131,7 +139,7 @@ async function importThreadedOrt(moduleBytes) {
  * build when the browser offers a hardware adapter, and `cpu` otherwise; the
  * choice is made before any frame and never changes during a job.
  */
-async function createSession(context, requestedProvider) {
+async function createSession(context, requestedProvider, model = assets.yunet) {
   const hardware = requestedProvider === 'auto' ? await hardwareAdapter() : null;
   const adapterInfo = hardware?.adapterInfo ?? null;
   const provider = adapterInfo ? 'webgpu' : 'cpu';
@@ -139,7 +147,7 @@ async function createSession(context, requestedProvider) {
   const [moduleBytes, wasmBytes, modelBytes] = await Promise.all([
     context.download(adapterInfo ? assets.ortWebGpuModule : assets.ortModule),
     context.download(adapterInfo ? assets.ortWebGpuWasm : assets.ortWasm),
-    context.download(assets.yunet),
+    context.download(model),
   ]);
   throwIfAborted(context.signal);
   const threads = wasmThreadCount();
@@ -181,6 +189,25 @@ export async function run(context) {
   const { request } = context;
   if (request?.contractVersion !== 1) throw new Error('Unsupported web runtime request contract');
   if (!tasks.includes(request.task)) throw new Error(`The web runtime does not support ${request.task}`);
+  if (request.task === 'faces.analyze') return runFaceAnalysis(context);
+  if(request.task==='regions.follow'){
+    const {input}=request, start=input.sourceRange.startSeconds;
+    const result=await followRegion.followRegion(input.follow,{
+      signal:context.signal,
+      async picture(frame,width){
+        for await(const canvas of context.source.canvasesAt([start+(frame+0.001)/input.follow.fps],width)){
+          return followRegion.grayImage(canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data,canvas.width,canvas.height,4);
+        }
+        return null;
+      },
+      async track({startSeconds,...tracking}){
+        const output=await regionTrack.runRegion({...context,request:{input:{sourceRange:{startSeconds:start+startSeconds},tracking}}});
+        return output.files.track.json;
+      }
+    });
+    return {files:{follow:{name:'follow.json',mediaType:'application/json',json:result}},metrics:{frames:input.follow.frameCount},diagnostics:{}};
+  }
+  if (request.task === 'regions.track') return regionTrack.runRegion(context);
   if (request.task === 'person.matte') {
     if ((request.input.provider ?? 'auto') !== 'auto') throw new Error('Person matte on web supports the auto provider (WebGPU) only');
     return runMatte(context);
@@ -218,24 +245,29 @@ async function runFaces(context) {
       if (frame.index !== expected || frame.sourceTimeSeconds !== frameTimes[expected]) {
         throw new Error('Source frames must arrive in the requested order');
       }
-      preprocessing = rgbToLetterboxBlob(frame.rgb, width, height, tensorData);
-      tensorData = preprocessing.data;
-      const inputTensor = new ort.Tensor('float32', tensorData, [1, 3, YUNET_INPUT_SIZE, YUNET_INPUT_SIZE]);
-      let outputs;
-      let detected;
-      const inferenceStarted = now();
-      try {
-        outputs = await session.run({ [session.inputNames[0]]: inputTensor });
-        inferenceMilliseconds += now() - inferenceStarted;
-        throwIfAborted(signal);
-        detected = decodeYuNet(Object.fromEntries(Object.entries(outputs).map(([name, tensor]) => [name, tensor.data])),
-          YUNET_INPUT_SIZE, YUNET_INPUT_SIZE, { score: parameters.scoreThreshold });
-      } finally {
-        inputTensor.dispose?.();
-        if (outputs) for (const tensor of Object.values(outputs)) tensor.dispose?.();
-      }
-      const faces = detected.map((face) => mapFaceToDisplay(face, preprocessing, width, height)).filter(Boolean);
-      discardedPaddingFaces += detected.length - faces.length;
+      const detect = async (rgb, width, height) => {
+        const tilePreprocessing = rgbToLetterboxBlob(rgb, width, height, tensorData);
+        preprocessing ??= tilePreprocessing;
+        tensorData = tilePreprocessing.data;
+        const inputTensor = new ort.Tensor('float32', tensorData, [1, 3, YUNET_INPUT_SIZE, YUNET_INPUT_SIZE]);
+        let outputs;
+        let detected;
+        const inferenceStarted = now();
+        try {
+          outputs = await session.run({ [session.inputNames[0]]: inputTensor });
+          inferenceMilliseconds += now() - inferenceStarted;
+          throwIfAborted(signal);
+          detected = decodeYuNet(Object.fromEntries(Object.entries(outputs).map(([name, tensor]) => [name, tensor.data])),
+            YUNET_INPUT_SIZE, YUNET_INPUT_SIZE, { score: parameters.scoreThreshold });
+        } finally {
+          inputTensor.dispose?.();
+          if (outputs) for (const tensor of Object.values(outputs)) tensor.dispose?.();
+        }
+        const faces = detected.map((face) => mapFaceToDisplay(face, tilePreprocessing, width, height)).filter(Boolean);
+        discardedPaddingFaces += detected.length - faces.length;
+        return faces;
+      };
+      const faces = parameters.denseFaces ? await detectDenseFaces(frame.rgb, width, height, detect) : await detect(frame.rgb, width, height);
       samples.push({ index: frame.index, sourceTimeSeconds: frame.sourceTimeSeconds, faces });
       await emitProgress({ step: 'faces.detect', completed: samples.length, total });
     }
@@ -558,4 +590,45 @@ async function runMatte(context) {
     planarBuffer?.destroy();
     try { await session?.release(); } finally { device.destroy(); }
   }
+}
+
+async function runFaceAnalysis(context) {
+  const {request:{input},signal,source}=context;
+  const {fps,frameCount}=input.analysis;
+  const {ort,session} = await createSession(context,"cpu",assets.sface);
+  try {
+    const result=await analysis.analyzeFaces(input,{
+      embed: pixels => sface.faceEmbedding(ort,session,pixels),
+      signal,progress:completed=>context.emitProgress({step:'faces.analyze',completed,total:frameCount}),
+      async detect(sourceRange){
+        const window=await source.openRange(sourceRange);
+        try {
+          const request={contractVersion:1,task:'faces.detect',input:{source:input.source,sourceRange,denseFaces:true,scoreThreshold:0.4,sampleEverySeconds:1/(2*fps)}};
+          const detected=await runFaces({...context,request,source:window,emitProgress:()=>{}});
+          return detected.files.detections.json;
+        } finally {window.dispose();}
+      },
+      async pictureAt(frame) {
+        for await (const canvas of source.canvasesAt([input.sourceRange.startSeconds+(frame+.25)/fps],source.width)){
+          const {width,height}=canvas,ctx=canvas.getContext('2d');
+          const rgba=ctx.getImageData(0,0,width,height).data;
+          const rgb=Uint8Array.from({length:width*height*3},(_,i)=>rgba[Math.floor(i/3)*4+i%3]);
+          return portraits.portraitFrame(rgb,width,height,async crop=>{
+            const tile=new OffscreenCanvas(64,64),p=tile.getContext('2d'),image=p.createImageData(64,64);
+            for(let i=0;i<64*64;i++){image.data.set(crop.subarray(i*3,i*3+3),i*4);image.data[i*4+3]=255;}
+            p.putImageData(image,0,0);
+            const blob=await tile.convertToBlob({type:'image/jpeg',quality:.8});
+            return 'data:image/jpeg;base64,'+btoa(String.fromCharCode(...new Uint8Array(await blob.arrayBuffer())));
+          });
+        }
+      },
+      async track({startSeconds,...tracking}){
+        try {
+          const job={...context,request:{task:'regions.track',input:{tracking,sourceRange:{startSeconds}}},emitProgress:()=>{}};
+          return (await regionTrack.runRegion(job)).files.track.json;
+        } catch(error){signal.throwIfAborted();return null;}
+      }
+    });
+    return {files:{analysis:{name:'analysis.json',mediaType:'application/json',json:result}},metrics:{frames:result.frames},diagnostics:{}};
+  } finally { await session.release(); }
 }

@@ -1,0 +1,25 @@
+{
+  "type": "object",
+  "required": [
+    "frames",
+    "fps",
+    "appearances",
+    "observedFaceBoxes"
+  ],
+  "properties": {
+    "frames": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "fps": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "appearances": {
+      "type": "array"
+    },
+    "observedFaceBoxes": {
+      "type": "array"
+    }
+  }
+}

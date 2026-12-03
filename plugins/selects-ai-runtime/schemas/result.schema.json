@@ -18,7 +18,10 @@
       "enum": [
         "faces.detect",
         "person.matte",
-        "speakers.detect"
+        "speakers.detect",
+        "regions.track",
+        "faces.analyze",
+        "regions.follow"
       ]
     },
     "status": {

@@ -15,7 +15,10 @@
       "enum": [
         "faces.detect",
         "person.matte",
-        "speakers.detect"
+        "speakers.detect",
+        "regions.track",
+        "faces.analyze",
+        "regions.follow"
       ]
     },
     "requestKey": {
@@ -77,6 +80,10 @@
           "maximum": 1,
           "default": 0.8
         },
+        "denseFaces": {
+          "type": "boolean",
+          "description": "Video faces.detect only. Enables tiled detection for crowded frames."
+        },
         "downsampleRatio": {
           "type": "number",
           "exclusiveMinimum": 0,
@@ -98,6 +105,34 @@
           ],
           "default": "alpha-frames",
           "description": "person.matte only; foreground-video requires verified CFR and also writes a full-size ProRes 4444 alpha movie."
+        },
+        "tracking": {
+          "type": "object",
+          "required": [
+            "region",
+            "fps",
+            "frameCount",
+            "displayWidth",
+            "displayHeight"
+          ]
+        },
+        "analysis": {
+          "type": "object",
+          "required": [
+            "fps",
+            "frameCount"
+          ]
+        },
+        "follow": {
+          "type": "object",
+          "required": [
+            "fps",
+            "frameCount",
+            "matchWidth",
+            "direction",
+            "displayWidth",
+            "displayHeight"
+          ]
         }
       },
       "allOf": [
@@ -130,6 +165,11 @@
                   ]
                 },
                 {
+                  "required": [
+                    "denseFaces"
+                  ]
+                },
+                {
                   "properties": {
                     "outputMode": {
                       "const": "foreground-video"
@@ -150,5 +190,27 @@
         }
       ]
     }
-  }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "task": {
+            "const": "faces.detect"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "input": {
+            "not": {
+              "required": [
+                "denseFaces"
+              ]
+            }
+          }
+        }
+      }
+    }
+  ]
 }

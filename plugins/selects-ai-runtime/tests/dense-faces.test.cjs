@@ -1,0 +1,47 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const test = require('node:test');
+const { detectDenseFaces } = require('../lib/dense-faces.cjs');
+
+const face = (x, y, size, score) => ({
+  box: { xmin: x, ymin: y, xmax: x + size, ymax: y + size },
+  landmarks: [{ x: x + 1, y: y + 1 }],
+  score,
+});
+
+test('adds overlapping tile detections as coverage while keeping whole-frame faces', async () => {
+  const width = 1280;
+  const height = 720;
+  const frame = new Uint8Array(width * height * 3);
+  const whole = Array.from({ length: 8 }, (_, i) => face(50 + i * 30, 230, 20, .65));
+  let pass = 0;
+  const actual = await detectDenseFaces(frame, width, height, async (rgb, w, h) => {
+    pass++;
+    if (pass === 1) {
+      assert.equal(rgb, frame);
+      return whole;
+    }
+    assert.equal(rgb.length, w * h * 3);
+    if (pass === 2) return [face(50, 230, 20, .9), face(660, 350, 20, .84)];
+    if (pass === 3) return [face(97, 350, 20, .9), face(0, 80, 20, .92)];
+    return [];
+  });
+  assert.equal(pass, 6);
+  assert.deepEqual(actual, [
+    ...whole,
+    { ...face(660, 350, 20, .9), coverageOnly: true },
+  ]);
+});
+
+test('runs one scan for a sparse scene', async () => {
+  const input = new Uint8Array(1920 * 1080 * 3);
+  let calls = 0;
+  const found = [face(550, 241, 20, .9)];
+  const actual = await detectDenseFaces(input, 1920, 1080, async () => {
+    calls++;
+    return found;
+  });
+  assert.equal(calls, 1);
+  assert.equal(actual, found);
+});
