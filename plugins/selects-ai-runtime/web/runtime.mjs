@@ -12,7 +12,7 @@ function faceBoxOverlap(a, b) {
     ((a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - area)
   );
 }
-const FACE_DETECTION_VERSION = 28;
+const FACE_DETECTION_VERSION = 29;
 
 module.exports = { faceBoxOverlap, FACE_DETECTION_VERSION };
   },
@@ -226,10 +226,12 @@ async function collectPortraitEvidence(
   height,
   signal,
   sourceTimes,
+  embed,
 ) {
   const requests = new Map();
   const evidence = tracks.map(() => ({
     signatures: [],
+    embeddings: [],
     signatureTimes: [],
     portrait: undefined,
     bestRank: Infinity,
@@ -264,6 +266,8 @@ async function collectPortraitEvidence(
       );
       const record = evidence[track];
       record.signatures[rank] = face && picture.signature(face);
+      if (face)
+        record.embeddings[rank] = await embed(picture.alignedFace(face));
       record.signatureTimes[rank] = sourceTimes[frame];
       if (rank < record.bestRank) {
         record.portrait = await picture.portrait(box);
@@ -281,6 +285,7 @@ async function groupFacePortraits(
   height,
   signal,
   sourceTimes,
+  embed,
 ) {
   const evidence = await collectPortraitEvidence(
     readPictures,
@@ -290,20 +295,22 @@ async function groupFacePortraits(
     height,
     signal,
     sourceTimes,
+    embed,
   );
   const groups = [];
   for (const [index, track] of tracks.entries()) {
     signal.throwIfAborted();
     const sample = evidence[index];
     const signatures = sample.signatures.filter((item) => item !== undefined);
+    const features = sample.embeddings.filter(Boolean);
     const matches = groups
       .filter((g) => g.lastFrame < track.first)
       .map((group) => ({
         group,
         score: Math.max(
           -1,
-          ...group.signatures.flatMap((a) =>
-            signatures.map((b) => similarity(a, b)),
+          ...group.features.flatMap((a) =>
+            features.map((b) => similarity(a, b)),
           ),
         ),
       }))
@@ -313,12 +320,12 @@ async function groupFacePortraits(
     const best = matches[0];
     let group =
       best &&
-      best.score >= 0.87 &&
+      best.score >= 0.5 &&
       best.score - (matches[1]?.score ?? -1) >= 0.07
         ? best.group
         : undefined;
     if (!group) {
-      group = { person: groups.length, lastFrame: 0, signatures };
+      group = { person: groups.length, lastFrame: 0, features };
       groups.push(group);
       track.portrait = sample.portrait?.image;
       track.thumbnailFeature = sample.portrait?.feature;
@@ -329,7 +336,7 @@ async function groupFacePortraits(
           ),
         );
     } else {
-      group.signatures = [...group.signatures.slice(0, 5), ...signatures];
+      group.features = [...group.features.slice(0, 5), ...features];
     }
     track.person = group.person;
     group.lastFrame = track.first + track.boxes.length - 1;
@@ -3731,6 +3738,7 @@ async function analyzeFaces(
   {
     detect,
     pictureAt,
+    embed,
     readPictures = async function* (frames) {
       for (const frame of frames) {
         signal.throwIfAborted();
@@ -3807,6 +3815,7 @@ async function analyzeFaces(
     height,
     signal,
     times,
+    embed,
   );
   const source = {
     startSeconds: start,
@@ -3847,11 +3856,77 @@ async function analyzeFaces(
 }
 module.exports = { analyzeFaces };
   },
+  // --- lib/sface.cjs (embedded verbatim) ---
+  "lib/sface.cjs": function (module, exports, require) {
+"use strict";
+// Canonical eye, nose and mouth positions used by OpenCV FaceRecognizerSF.
+const template = [
+  [38.2946, 51.6963],
+  [73.5318, 51.5014],
+  [56.0252, 71.7366],
+  [41.5493, 92.3655],
+  [70.7299, 92.2041],
+];
+const centerX = template.reduce((sum, p) => sum + p[0], 0) / 5;
+const centerY = template.reduce((sum, p) => sum + p[1], 0) / 5;
+
+function alignedFace(landmarks, channel) {
+  if (landmarks?.length !== 5) return;
+  const [left, right] = landmarks;
+  if (Math.hypot(right.x - left.x, right.y - left.y) < 6) return;
+  const mx = landmarks.reduce((sum, p) => sum + p.x, 0) / 5;
+  const my = landmarks.reduce((sum, p) => sum + p.y, 0) / 5;
+  let dot = 0,
+    cross = 0,
+    variance = 0;
+  for (const [i, [tx, ty]] of template.entries()) {
+    const x = landmarks[i].x - mx,
+      y = landmarks[i].y - my;
+    dot += x * (tx - centerX) + y * (ty - centerY);
+    cross += x * (ty - centerY) - y * (tx - centerX);
+    variance += x * x + y * y;
+  }
+  // Invert the least-squares source-to-template similarity transform.
+  const inverse = variance / (dot * dot + cross * cross);
+  const a = dot * inverse,
+    b = cross * inverse;
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return;
+  const pixels = 112 * 112;
+  const rgb = new Float32Array(3 * pixels);
+  for (let i = 0; i < pixels; i++) {
+    const u = (i % 112) - centerX,
+      v = Math.floor(i / 112) - centerY;
+    const x = mx + a * u + b * v + 0.5,
+      y = my - b * u + a * v + 0.5;
+    for (let c = 0; c < 3; c++) rgb[c * pixels + i] = channel(x, y, c);
+  }
+  return rgb;
+}
+
+async function faceEmbedding(ort, session, pixels) {
+  if (!pixels) return;
+  const input = new ort.Tensor("float32", pixels, [1, 3, 112, 112]);
+  let output;
+  try {
+    output = (await session.run({ [session.inputNames[0]]: input }))[
+      session.outputNames[0]
+    ];
+    const norm = Math.hypot(...output.data);
+    if (norm > 0 && Number.isFinite(norm))
+      return Float32Array.from(output.data, (v) => v / norm);
+  } finally {
+    input.dispose();
+    output?.dispose();
+  }
+}
+module.exports = { alignedFace, faceEmbedding };
+  },
   // --- lib/portrait-evidence.cjs (embedded verbatim) ---
   "lib/portrait-evidence.cjs": function (module, exports, require) {
 "use strict";
 // Sample displayed RGB pixels at pixel centers, aligning both eyes to the
 // same 16x20 portrait grid regardless of scale and head tilt.
+const { alignedFace } = require("./sface.cjs");
 function portraitFrame(rgb, width, height, encode) {
   function channel(x, y, c) {
     x = Math.min(width - 1, Math.max(0, x - 0.5));
@@ -3872,6 +3947,9 @@ function portraitFrame(rgb, width, height, encode) {
     );
   }
   return {
+    alignedFace(face) {
+      return alignedFace(face.landmarks, channel);
+    },
     signature(face) {
       const [a, b] = face.landmarks ?? [];
       if (!a || !b || Math.hypot(b.x - a.x, b.y - a.y) < 6) return;
@@ -4610,6 +4688,7 @@ const ASSETS = {
   },
 };
 const MODELS = {
+  'faces.analyze': {name: 'sface', bundled: 'models/sface-2021dec-int8.onnx', size: 9896933, sha256: '2b0e941e6f16cc048c20aee0c8e31f569118f65d702914540f7bfdc14048d78a'},
   'speakers.detect': {name: 'lightAsd', bundled: 'models/light-asd-ava.onnx', size: 4106136, sha256: 'dfc69dc7c138cdd67ad1ee9b107808b17c142a21d641e2fa06260012d294fa63'},
   'faces.detect': {
     name: 'yunet', size: 232589,
@@ -5382,6 +5461,7 @@ const regionTrack = requireShared("lib/web-region-track.cjs");
 const yunetDecode = requireShared("lib/yunet-decode.cjs");
 const faceSampling = requireShared("lib/face-sampling.cjs");
 const denseFaceDetection = requireShared("lib/dense-faces.cjs");
+const sface = requireShared("lib/sface.cjs");
 const runtimeAssets = requireShared("lib/runtime-assets.cjs");
 const speakerWindow = requireShared("lib/speaker-window.cjs");
 const speakerTime = requireShared("lib/speaker-time.cjs");
@@ -5411,6 +5491,7 @@ const ORT_DIST = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${runtimeAssets.O
 // The single-file WASM build embeds its Emscripten glue, so only the module and
 // its WebAssembly binary are fetched. Both match the npm registry tarball.
 export const assets = Object.freeze({
+  sface: Object.freeze({ path: runtimeAssets.MODELS['faces.analyze'].bundled, size: runtimeAssets.MODELS['faces.analyze'].size, sha256: runtimeAssets.MODELS['faces.analyze'].sha256 }),
   yunet: Object.freeze({ url: YUNET.url, size: YUNET.size, sha256: YUNET.sha256 }),
   // Bundled with the plugin, as on desktop; read from the installed package.
   lightAsd: Object.freeze({ path: LIGHT_ASD.bundled, size: LIGHT_ASD.size, sha256: LIGHT_ASD.sha256 }),
@@ -5476,7 +5557,7 @@ async function importThreadedOrt(moduleBytes) {
  * build when the browser offers a hardware adapter, and `cpu` otherwise; the
  * choice is made before any frame and never changes during a job.
  */
-async function createSession(context, requestedProvider) {
+async function createSession(context, requestedProvider, model = assets.yunet) {
   const hardware = requestedProvider === 'auto' ? await hardwareAdapter() : null;
   const adapterInfo = hardware?.adapterInfo ?? null;
   const provider = adapterInfo ? 'webgpu' : 'cpu';
@@ -5484,7 +5565,7 @@ async function createSession(context, requestedProvider) {
   const [moduleBytes, wasmBytes, modelBytes] = await Promise.all([
     context.download(adapterInfo ? assets.ortWebGpuModule : assets.ortModule),
     context.download(adapterInfo ? assets.ortWebGpuWasm : assets.ortWasm),
-    context.download(assets.yunet),
+    model.path ? context.readPackageFile(model) : context.download(model),
   ]);
   throwIfAborted(context.signal);
   const threads = wasmThreadCount();
@@ -5932,36 +6013,40 @@ async function runMatte(context) {
 async function runFaceAnalysis(context) {
   const {request:{input},signal,source}=context;
   const {fps,frameCount}=input.analysis;
-  const result=await analysis.analyzeFaces(input,{
-    signal,progress:completed=>context.emitProgress({step:'faces.analyze',completed,total:frameCount}),
-    async detect(sourceRange){
-      const window=await source.openRange(sourceRange);
-      try {
-        const request={contractVersion:1,task:'faces.detect',input:{source:input.source,sourceRange,denseFaces:true,scoreThreshold:0.4,sampleEverySeconds:1/(2*fps)}};
-        const detected=await runFaces({...context,request,source:window,emitProgress:()=>{}});
-        return detected.files.detections.json;
-      } finally {window.dispose();}
-    },
-    async pictureAt(frame) {
-      for await (const canvas of source.canvasesAt([input.sourceRange.startSeconds+(frame+.25)/fps],source.width)){
-        const {width,height}=canvas,ctx=canvas.getContext('2d');
-        const rgba=ctx.getImageData(0,0,width,height).data;
-        const rgb=Uint8Array.from({length:width*height*3},(_,i)=>rgba[Math.floor(i/3)*4+i%3]);
-        return portraits.portraitFrame(rgb,width,height,async crop=>{
-          const tile=new OffscreenCanvas(64,64),p=tile.getContext('2d'),image=p.createImageData(64,64);
-          for(let i=0;i<64*64;i++){image.data.set(crop.subarray(i*3,i*3+3),i*4);image.data[i*4+3]=255;}
-          p.putImageData(image,0,0);
-          const blob=await tile.convertToBlob({type:'image/jpeg',quality:.8});
-          return 'data:image/jpeg;base64,'+btoa(String.fromCharCode(...new Uint8Array(await blob.arrayBuffer())));
-        });
+  const {ort,session} = await createSession(context,"cpu",assets.sface);
+  try {
+    const result=await analysis.analyzeFaces(input,{
+      embed: pixels => sface.faceEmbedding(ort,session,pixels),
+      signal,progress:completed=>context.emitProgress({step:'faces.analyze',completed,total:frameCount}),
+      async detect(sourceRange){
+        const window=await source.openRange(sourceRange);
+        try {
+          const request={contractVersion:1,task:'faces.detect',input:{source:input.source,sourceRange,denseFaces:true,scoreThreshold:0.4,sampleEverySeconds:1/(2*fps)}};
+          const detected=await runFaces({...context,request,source:window,emitProgress:()=>{}});
+          return detected.files.detections.json;
+        } finally {window.dispose();}
+      },
+      async pictureAt(frame) {
+        for await (const canvas of source.canvasesAt([input.sourceRange.startSeconds+(frame+.25)/fps],source.width)){
+          const {width,height}=canvas,ctx=canvas.getContext('2d');
+          const rgba=ctx.getImageData(0,0,width,height).data;
+          const rgb=Uint8Array.from({length:width*height*3},(_,i)=>rgba[Math.floor(i/3)*4+i%3]);
+          return portraits.portraitFrame(rgb,width,height,async crop=>{
+            const tile=new OffscreenCanvas(64,64),p=tile.getContext('2d'),image=p.createImageData(64,64);
+            for(let i=0;i<64*64;i++){image.data.set(crop.subarray(i*3,i*3+3),i*4);image.data[i*4+3]=255;}
+            p.putImageData(image,0,0);
+            const blob=await tile.convertToBlob({type:'image/jpeg',quality:.8});
+            return 'data:image/jpeg;base64,'+btoa(String.fromCharCode(...new Uint8Array(await blob.arrayBuffer())));
+          });
+        }
+      },
+      async track({startSeconds,...tracking}){
+        try {
+          const job={...context,request:{task:'regions.track',input:{tracking,sourceRange:{startSeconds}}},emitProgress:()=>{}};
+          return (await regionTrack.runRegion(job)).files.track.json;
+        } catch(error){signal.throwIfAborted();return null;}
       }
-    },
-    async track({startSeconds,...tracking}){
-      try {
-        const job={...context,request:{task:'regions.track',input:{tracking,sourceRange:{startSeconds}}},emitProgress:()=>{}};
-        return (await regionTrack.runRegion(job)).files.track.json;
-      } catch(error){signal.throwIfAborted();return null;}
-    }
-  });
-  return {files:{analysis:{name:'analysis.json',mediaType:'application/json',json:result}},metrics:{frames:result.frames},diagnostics:{}};
+    });
+    return {files:{analysis:{name:'analysis.json',mediaType:'application/json',json:result}},metrics:{frames:result.frames},diagnostics:{}};
+  } finally { await session.release(); }
 }

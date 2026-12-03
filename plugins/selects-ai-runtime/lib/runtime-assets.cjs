@@ -13,6 +13,7 @@ const ASSETS = {
   },
 };
 const MODELS = {
+  'faces.analyze': {name: 'sface', bundled: 'models/sface-2021dec-int8.onnx', size: 9896933, sha256: '2b0e941e6f16cc048c20aee0c8e31f569118f65d702914540f7bfdc14048d78a'},
   'speakers.detect': {name: 'lightAsd', bundled: 'models/light-asd-ava.onnx', size: 4106136, sha256: 'dfc69dc7c138cdd67ad1ee9b107808b17c142a21d641e2fa06260012d294fa63'},
   'faces.detect': {
     name: 'yunet', size: 232589,

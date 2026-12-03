@@ -91,7 +91,12 @@ async function main() {
     await verifyModel(models.yunet);
   }
   controller.signal.throwIfAborted();
-  if (task === 'faces.analyze') await prepareNanoTrack();
+  if (task === 'faces.analyze') {
+    const sface = MODELS[task];
+    models.sface = { path: path.join(__dirname, sface.bundled), sha256: sface.sha256 };
+    await verifyModel(models.sface);
+    await prepareNanoTrack();
+  }
   await writeJson(path.resolve(argument('--output')), {
     ortModule, tools, models, provider: 'cpu', intraOpNumThreads: 4, timelineCache,
     ...(webgpu ? { webgpu } : {}),

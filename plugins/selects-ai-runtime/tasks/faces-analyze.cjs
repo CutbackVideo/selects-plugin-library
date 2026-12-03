@@ -7,6 +7,8 @@ const fs = require("node:fs/promises");
 const { probeVideo, decodeFrames } = require("../lib/video.cjs");
 const { runFaces } = require("./faces-detect.cjs");
 const { analyzeFaces } = require("../lib/analyze-faces.cjs");
+const { createVerifiedModelSession } = require("../lib/models.cjs");
+const { faceEmbedding } = require("../lib/sface.cjs");
 const { portraitFrame } = require("../lib/portrait-evidence.cjs");
 const { trackingFrameCache } = require("../lib/tracking-frame-cache.cjs");
 const { trackingFrameFile } = require("../lib/tracking-frame-file.cjs");
@@ -84,8 +86,15 @@ async function analyze(request, config, outputDir, signal, emitProgress) {
           ? frameFile.frames(r, w, h, decode, cache.frames)
           : cache.frames(r, w, h, decode)
     : cache.frames;
+  let recognizer;
   try {
+    recognizer = await createVerifiedModelSession(ort, config.models.sface, {
+      executionProviders: ["cpu"],
+      intraOpNumThreads: 2,
+      logSeverityLevel: 3,
+    });
     return await analyzeFaces(input, {
+      embed: (pixels) => faceEmbedding(ort, recognizer, pixels),
       parallelTracking: process.platform === "win32",
       signal,
       progress: (completed) =>
@@ -180,6 +189,7 @@ async function analyze(request, config, outputDir, signal, emitProgress) {
         }),
     });
   } finally {
+    await recognizer?.release();
     await frameFile?.finished();
     await fs.rm(scratch, { recursive: true, force: true });
   }

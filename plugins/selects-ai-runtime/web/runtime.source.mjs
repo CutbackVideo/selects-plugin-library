@@ -43,6 +43,7 @@ import regionTrack from '../lib/web-region-track.cjs';
 import yunetDecode from '../lib/yunet-decode.cjs';
 import faceSampling from '../lib/face-sampling.cjs';
 import denseFaceDetection from '../lib/dense-faces.cjs';
+import sface from '../lib/sface.cjs';
 import runtimeAssets from '../lib/runtime-assets.cjs';
 import speakerWindow from '../lib/speaker-window.cjs';
 import speakerTime from '../lib/speaker-time.cjs';
@@ -72,6 +73,7 @@ const ORT_DIST = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${runtimeAssets.O
 // The single-file WASM build embeds its Emscripten glue, so only the module and
 // its WebAssembly binary are fetched. Both match the npm registry tarball.
 export const assets = Object.freeze({
+  sface: Object.freeze({ path: runtimeAssets.MODELS['faces.analyze'].bundled, size: runtimeAssets.MODELS['faces.analyze'].size, sha256: runtimeAssets.MODELS['faces.analyze'].sha256 }),
   yunet: Object.freeze({ url: YUNET.url, size: YUNET.size, sha256: YUNET.sha256 }),
   // Bundled with the plugin, as on desktop; read from the installed package.
   lightAsd: Object.freeze({ path: LIGHT_ASD.bundled, size: LIGHT_ASD.size, sha256: LIGHT_ASD.sha256 }),
@@ -137,7 +139,7 @@ async function importThreadedOrt(moduleBytes) {
  * build when the browser offers a hardware adapter, and `cpu` otherwise; the
  * choice is made before any frame and never changes during a job.
  */
-async function createSession(context, requestedProvider) {
+async function createSession(context, requestedProvider, model = assets.yunet) {
   const hardware = requestedProvider === 'auto' ? await hardwareAdapter() : null;
   const adapterInfo = hardware?.adapterInfo ?? null;
   const provider = adapterInfo ? 'webgpu' : 'cpu';
@@ -145,7 +147,7 @@ async function createSession(context, requestedProvider) {
   const [moduleBytes, wasmBytes, modelBytes] = await Promise.all([
     context.download(adapterInfo ? assets.ortWebGpuModule : assets.ortModule),
     context.download(adapterInfo ? assets.ortWebGpuWasm : assets.ortWasm),
-    context.download(assets.yunet),
+    model.path ? context.readPackageFile(model) : context.download(model),
   ]);
   throwIfAborted(context.signal);
   const threads = wasmThreadCount();
@@ -593,36 +595,40 @@ async function runMatte(context) {
 async function runFaceAnalysis(context) {
   const {request:{input},signal,source}=context;
   const {fps,frameCount}=input.analysis;
-  const result=await analysis.analyzeFaces(input,{
-    signal,progress:completed=>context.emitProgress({step:'faces.analyze',completed,total:frameCount}),
-    async detect(sourceRange){
-      const window=await source.openRange(sourceRange);
-      try {
-        const request={contractVersion:1,task:'faces.detect',input:{source:input.source,sourceRange,denseFaces:true,scoreThreshold:0.4,sampleEverySeconds:1/(2*fps)}};
-        const detected=await runFaces({...context,request,source:window,emitProgress:()=>{}});
-        return detected.files.detections.json;
-      } finally {window.dispose();}
-    },
-    async pictureAt(frame) {
-      for await (const canvas of source.canvasesAt([input.sourceRange.startSeconds+(frame+.25)/fps],source.width)){
-        const {width,height}=canvas,ctx=canvas.getContext('2d');
-        const rgba=ctx.getImageData(0,0,width,height).data;
-        const rgb=Uint8Array.from({length:width*height*3},(_,i)=>rgba[Math.floor(i/3)*4+i%3]);
-        return portraits.portraitFrame(rgb,width,height,async crop=>{
-          const tile=new OffscreenCanvas(64,64),p=tile.getContext('2d'),image=p.createImageData(64,64);
-          for(let i=0;i<64*64;i++){image.data.set(crop.subarray(i*3,i*3+3),i*4);image.data[i*4+3]=255;}
-          p.putImageData(image,0,0);
-          const blob=await tile.convertToBlob({type:'image/jpeg',quality:.8});
-          return 'data:image/jpeg;base64,'+btoa(String.fromCharCode(...new Uint8Array(await blob.arrayBuffer())));
-        });
+  const {ort,session} = await createSession(context,"cpu",assets.sface);
+  try {
+    const result=await analysis.analyzeFaces(input,{
+      embed: pixels => sface.faceEmbedding(ort,session,pixels),
+      signal,progress:completed=>context.emitProgress({step:'faces.analyze',completed,total:frameCount}),
+      async detect(sourceRange){
+        const window=await source.openRange(sourceRange);
+        try {
+          const request={contractVersion:1,task:'faces.detect',input:{source:input.source,sourceRange,denseFaces:true,scoreThreshold:0.4,sampleEverySeconds:1/(2*fps)}};
+          const detected=await runFaces({...context,request,source:window,emitProgress:()=>{}});
+          return detected.files.detections.json;
+        } finally {window.dispose();}
+      },
+      async pictureAt(frame) {
+        for await (const canvas of source.canvasesAt([input.sourceRange.startSeconds+(frame+.25)/fps],source.width)){
+          const {width,height}=canvas,ctx=canvas.getContext('2d');
+          const rgba=ctx.getImageData(0,0,width,height).data;
+          const rgb=Uint8Array.from({length:width*height*3},(_,i)=>rgba[Math.floor(i/3)*4+i%3]);
+          return portraits.portraitFrame(rgb,width,height,async crop=>{
+            const tile=new OffscreenCanvas(64,64),p=tile.getContext('2d'),image=p.createImageData(64,64);
+            for(let i=0;i<64*64;i++){image.data.set(crop.subarray(i*3,i*3+3),i*4);image.data[i*4+3]=255;}
+            p.putImageData(image,0,0);
+            const blob=await tile.convertToBlob({type:'image/jpeg',quality:.8});
+            return 'data:image/jpeg;base64,'+btoa(String.fromCharCode(...new Uint8Array(await blob.arrayBuffer())));
+          });
+        }
+      },
+      async track({startSeconds,...tracking}){
+        try {
+          const job={...context,request:{task:'regions.track',input:{tracking,sourceRange:{startSeconds}}},emitProgress:()=>{}};
+          return (await regionTrack.runRegion(job)).files.track.json;
+        } catch(error){signal.throwIfAborted();return null;}
       }
-    },
-    async track({startSeconds,...tracking}){
-      try {
-        const job={...context,request:{task:'regions.track',input:{tracking,sourceRange:{startSeconds}}},emitProgress:()=>{}};
-        return (await regionTrack.runRegion(job)).files.track.json;
-      } catch(error){signal.throwIfAborted();return null;}
-    }
-  });
-  return {files:{analysis:{name:'analysis.json',mediaType:'application/json',json:result}},metrics:{frames:result.frames},diagnostics:{}};
+    });
+    return {files:{analysis:{name:'analysis.json',mediaType:'application/json',json:result}},metrics:{frames:result.frames},diagnostics:{}};
+  } finally { await session.release(); }
 }

@@ -53,6 +53,7 @@
     },
     "faces.analyze": {
       "output": "schemas/analysis.schema.json",
+      "portraitModel": "sface-2021dec-int8",
       "model": "yunet-2023mar"
     },
     "regions.follow": {

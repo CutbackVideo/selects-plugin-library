@@ -12,10 +12,12 @@ async function collectPortraitEvidence(
   height,
   signal,
   sourceTimes,
+  embed,
 ) {
   const requests = new Map();
   const evidence = tracks.map(() => ({
     signatures: [],
+    embeddings: [],
     signatureTimes: [],
     portrait: undefined,
     bestRank: Infinity,
@@ -50,6 +52,8 @@ async function collectPortraitEvidence(
       );
       const record = evidence[track];
       record.signatures[rank] = face && picture.signature(face);
+      if (face)
+        record.embeddings[rank] = await embed(picture.alignedFace(face));
       record.signatureTimes[rank] = sourceTimes[frame];
       if (rank < record.bestRank) {
         record.portrait = await picture.portrait(box);
@@ -67,6 +71,7 @@ async function groupFacePortraits(
   height,
   signal,
   sourceTimes,
+  embed,
 ) {
   const evidence = await collectPortraitEvidence(
     readPictures,
@@ -76,20 +81,22 @@ async function groupFacePortraits(
     height,
     signal,
     sourceTimes,
+    embed,
   );
   const groups = [];
   for (const [index, track] of tracks.entries()) {
     signal.throwIfAborted();
     const sample = evidence[index];
     const signatures = sample.signatures.filter((item) => item !== undefined);
+    const features = sample.embeddings.filter(Boolean);
     const matches = groups
       .filter((g) => g.lastFrame < track.first)
       .map((group) => ({
         group,
         score: Math.max(
           -1,
-          ...group.signatures.flatMap((a) =>
-            signatures.map((b) => similarity(a, b)),
+          ...group.features.flatMap((a) =>
+            features.map((b) => similarity(a, b)),
           ),
         ),
       }))
@@ -99,12 +106,12 @@ async function groupFacePortraits(
     const best = matches[0];
     let group =
       best &&
-      best.score >= 0.87 &&
+      best.score >= 0.5 &&
       best.score - (matches[1]?.score ?? -1) >= 0.07
         ? best.group
         : undefined;
     if (!group) {
-      group = { person: groups.length, lastFrame: 0, signatures };
+      group = { person: groups.length, lastFrame: 0, features };
       groups.push(group);
       track.portrait = sample.portrait?.image;
       track.thumbnailFeature = sample.portrait?.feature;
@@ -115,7 +122,7 @@ async function groupFacePortraits(
           ),
         );
     } else {
-      group.signatures = [...group.signatures.slice(0, 5), ...signatures];
+      group.features = [...group.features.slice(0, 5), ...features];
     }
     track.person = group.person;
     group.lastFrame = track.first + track.boxes.length - 1;

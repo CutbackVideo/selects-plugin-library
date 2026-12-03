@@ -16,6 +16,7 @@ async function analyzeFaces(
   {
     detect,
     pictureAt,
+    embed,
     readPictures = async function* (frames) {
       for (const frame of frames) {
         signal.throwIfAborted();
@@ -92,6 +93,7 @@ async function analyzeFaces(
     height,
     signal,
     times,
+    embed,
   );
   const source = {
     startSeconds: start,

@@ -1,6 +1,7 @@
 "use strict";
 // Sample displayed RGB pixels at pixel centers, aligning both eyes to the
 // same 16x20 portrait grid regardless of scale and head tilt.
+const { alignedFace } = require("./sface.cjs");
 function portraitFrame(rgb, width, height, encode) {
   function channel(x, y, c) {
     x = Math.min(width - 1, Math.max(0, x - 0.5));
@@ -21,6 +22,9 @@ function portraitFrame(rgb, width, height, encode) {
     );
   }
   return {
+    alignedFace(face) {
+      return alignedFace(face.landmarks, channel);
+    },
     signature(face) {
       const [a, b] = face.landmarks ?? [];
       if (!a || !b || Math.hypot(b.x - a.x, b.y - a.y) < 6) return;
