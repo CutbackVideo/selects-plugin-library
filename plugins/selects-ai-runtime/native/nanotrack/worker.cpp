@@ -1,5 +1,7 @@
 // Models are resolved relative to the packaged models directory.
 #include <opencv2/dnn.hpp>
+#include "motion-field.hpp"
+#include "face-detector.hpp"
 #include <opencv2/video/tracking.hpp>
 #include <cstdio>
 #include <cstdlib>
@@ -45,6 +47,15 @@ int main(int argc, char** argv) {
     _setmode(_fileno(stdin), _O_BINARY);
 #endif
     cv::setNumThreads(2);
+    if (argc == 5 && std::strcmp(argv[1], "--detect-faces") == 0) {
+        return detectFaces(std::atoi(argv[2]), std::atoi(argv[3]), std::atoi(argv[4]));
+    }
+    if (argc == 5 && std::strcmp(argv[1], "--motion-field") == 0) {
+#ifdef _WIN32
+        _setmode(_fileno(stdout), _O_BINARY);
+#endif
+        return selects::writeMotionField(std::atoi(argv[2]), std::atoi(argv[3]), std::atoi(argv[4]));
+    }
     cv::TrackerNano::Params params;
     params.backbone = "nanotrack_backbone_sim.onnx";
     params.neckhead = "nanotrack_head_sim.onnx";

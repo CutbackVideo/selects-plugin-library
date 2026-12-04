@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.18)
 project(selects_nanotrack LANGUAGES CXX)
-find_package(OpenCV 4.12.0 EXACT REQUIRED COMPONENTS video dnn imgproc core)
+find_package(OpenCV 4.12.0 EXACT REQUIRED COMPONENTS objdetect video dnn imgproc core)
 add_executable(selects-nanotrack worker.cpp)
 target_compile_features(selects-nanotrack PRIVATE cxx_std_17)
 target_link_libraries(selects-nanotrack PRIVATE ${OpenCV_LIBS})

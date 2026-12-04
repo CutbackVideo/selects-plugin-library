@@ -113,7 +113,7 @@ async function recoverClipFaceCoverage(
   const coverageOnly = packFaceCoverage(observations.length, tracked, [
     ...protectedGaps,
     ...observedGuards,
-  ]);
+  ], source.clipFrameCount);
   const interpolated = interpolateFaceGuardGaps(observedGuards, sourceTimes);
   if (!trackRegion) {
     return {

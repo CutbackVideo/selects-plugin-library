@@ -1,4 +1,5 @@
 import AVFoundation
+import Darwin
 import Foundation
 import ImageIO
 import Vision
@@ -80,10 +81,37 @@ func readCoverage(path: String, start: Double, end: Double) async throws -> [Cov
     return samples
 }
 
+// Independent runtime processes share four advisory locks. Keep the slot files
+// in place: closing the descriptor (including on process death) releases the lock.
+func acquireVisionSlot() throws -> Int32 {
+    let caches = try FileManager.default.url(for: .cachesDirectory, in: .userDomainMask,
+                                             appropriateFor: nil, create: true)
+    let directory = caches.appendingPathComponent("Selects/vision-slots", isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true,
+                                            attributes: [.posixPermissions: 0o700])
+    while true {
+        for i in 0..<4 {
+            let fd = open(directory.appendingPathComponent(String(i)).path,
+                          O_CREAT | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
+            guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+            if flock(fd, LOCK_EX | LOCK_NB) == 0 { return fd }
+            let error = errno
+            close(fd)
+            if error != EWOULDBLOCK && error != EINTR {
+                throw POSIXError(POSIXErrorCode(rawValue: error) ?? .EIO)
+            }
+        }
+        usleep(80_000)
+    }
+}
+
 let args = CommandLine.arguments
 guard args.count == 4, let start = Double(args[2]), let end = Double(args[3]),
     start.isFinite, end.isFinite, start >= 0, end > start, end - start <= 12 else {
     throw CocoaError(.coderInvalidValue)
 }
+let slot = try acquireVisionSlot()
+defer { close(slot) }
+alarm(90)
 let samples = try await readCoverage(path: args[1], start: start, end: end)
 try FileHandle.standardOutput.write(contentsOf: JSONEncoder().encode(samples))

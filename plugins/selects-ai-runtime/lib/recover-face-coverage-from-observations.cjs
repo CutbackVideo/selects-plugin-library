@@ -185,7 +185,7 @@ async function recoverFaceCoverageFromObservations(
     ),
   );
   signal.throwIfAborted();
-  const budget = faceTargetLaneLimit(times.length);
+  const budget = faceTargetLaneLimit(source.clipFrameCount ?? times.length);
   const result = [];
   for (const path of checked) {
     if (!path) continue;
