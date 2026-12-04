@@ -114,6 +114,8 @@ async function analyze(request, config, outputDir, signal, emitProgress) {
       logSeverityLevel: 3,
     });
     return await analyzeFaces(input, {
+      detectionPages: require("../lib/face-detection-pages.cjs").faceDetectionPages(
+        scratch, Math.max(1, Math.floor(fps * 5)), signal),
       embed: (pixels) => faceEmbedding(ort, recognizer, pixels),
       parallelTracking: true,
       shotStarts: shots.starts,

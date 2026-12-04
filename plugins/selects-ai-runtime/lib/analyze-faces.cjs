@@ -25,6 +25,7 @@ async function analyzeFaces(
   input,
   {
     detect,
+    detectionPages,
     prepareWindows = (windows) => windows,
     pictureAt,
     embed,
@@ -52,7 +53,7 @@ async function analyzeFaces(
   )
     throw Error("Invalid face analysis range");
   const start = input.sourceRange.startSeconds;
-  const samples = [],
+  const observations = [], samples = [],
     supplemental = [],
     times = [];
   let width = 0,
@@ -71,6 +72,7 @@ async function analyzeFaces(
       throw Error("Inconsistent face detection window");
     ({ width, height } = data.frameSize);
     model = data.model;
+    const rows = [], coverageRows = [];
     let cursor = 0;
     for (let f = 0; f < count; f++) {
       const time = start + (first + f) / fps;
@@ -89,15 +91,20 @@ async function analyzeFaces(
           sample.sourceTimeSeconds <= time && time < next.sourceTimeSeconds;
         if (!held) throw Error("Missing source frame in face analysis");
       }
-      samples.push(sample.faces);
-      supplemental.push(sample.coverage ?? []);
+      rows.push(sample.faces);
+      coverageRows.push(sample.coverage ?? []);
       times.push(sample.sourceTimeSeconds);
+    }
+    if (detectionPages) await detectionPages.write(first, rows, coverageRows);
+    else {
+      for (const row of normalizeFaceSamples(rows, width, height)) observations.push(row);
+      for (const row of rows) samples.push(row);
+      for (const row of coverageRows) supplemental.push(row);
     }
     await progress(first + count);
   }
-  const observations = normalizeFaceSamples(samples, width, height);
   return analyzeFaceShots(input, {
-    samples, observations, supplemental, times, width, height, model, starts: shotStarts,
+    detectionPages, samples: detectionPages ?? samples, observations, supplemental, times, width, height, model, starts: shotStarts,
   }, { readPictures, embed, track, parallelTracking, signal });
 }
 module.exports = { analyzeFaces };

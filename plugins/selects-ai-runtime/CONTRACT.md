@@ -223,3 +223,8 @@ records successful metadata cache hits, FFprobe calls and cumulative tool wall
 time. A fresh analysis request can still reuse metadata and installed models.
 No source paths, pixels, audio, transcripts or model outputs are added to these
 measurements. This instrumentation does not change sampling or inference settings.
+
+For `faces.analyze`, `analysis.json` references face card thumbnails through
+`appearances[].portraitId` when a crop is available. The corresponding job-local
+file is `portraits/<sha256>.png` (desktop) or `portraits/<sha256>.jpg` (web).
+Identical crops share a file. The hex digest covers the original encoded bytes.

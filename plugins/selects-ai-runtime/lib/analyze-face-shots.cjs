@@ -21,14 +21,16 @@ function toClipSpan(span, first) {
 }
 
 async function analyzeFaceShots(input, evidence, services) {
-  const { samples, observations, supplemental, times, width, height, model, starts } = evidence;
+  const { detectionPages, samples, observations, supplemental, times, width, height, model, starts } = evidence;
   const { readPictures, embed, track, parallelTracking, signal } = services;
   const { fps, frameCount } = input.analysis;
   const shots = [], portraits = [];
+  const shotEvidence = (first, end) => detectionPages ? detectionPages.shot(first,end,width,height) :
+    {seen:shotFrames(observations,first,end),coverage:shotFrames(supplemental,first,end)};
   const boundaries = [...starts, frameCount];
   let first = 0;
   for (const end of boundaries) {
-    const seen = shotFrames(observations, first, end);
+    const {seen} = await shotEvidence(first,end);
     const clock = shotFrames(times, first, end);
     const appearances = groupFaceAppearances(seen, clock);
     // Portrait sampling and person IDs belong to the entire clip.
@@ -36,7 +38,7 @@ async function analyzeFaceShots(input, evidence, services) {
       appearance.first += first;
       portraits.push(appearance);
     }
-    shots.push({ first, end, seen, clock, appearances });
+    shots.push({ first, end, appearances });
     first = end;
   }
   const confirmsIdentity = await groupFacePortraits(readPictures, portraits,
@@ -44,10 +46,14 @@ async function analyzeFaceShots(input, evidence, services) {
   const result = {
     detectorVersion: FACE_DETECTION_VERSION, detectorModel: model, fps, frames: frameCount,
     ...(starts.length && { shotStarts: starts }),
-    appearances: [], observedFaceBoxes: observations.map(row => row.map(face => face.box)),
+    appearances: [], observedFaceBoxes: [],
   };
-  for (const { first, end, seen, clock, appearances } of shots) {
+  for (const { first, end, appearances } of shots) {
     signal.throwIfAborted();
+    const {seen,coverage} = await shotEvidence(first,end);
+    const clock = shotFrames(times,first,end);
+    const boxes = seen.map(row => row.map(face => face.box));
+    for(const row of boxes) result.observedFaceBoxes.push(row);
     // Restore shot-local indices while retaining the portrait evidence keyed by track.
     for (const appearance of appearances) appearance.first -= first;
     const source = {
@@ -57,9 +63,9 @@ async function analyzeFaceShots(input, evidence, services) {
     const recovered = await recoverClipFaceCoverage({
       appearances, observations: seen, sourceTimes: clock, source, confirmsIdentity,
     }, track, signal);
-    const independent = independentFaceCoverage(shotFrames(supplemental, first, end), seen, clock);
+    const independent = independentFaceCoverage(coverage, seen, clock);
     const shot = { ...recovered, fps, frames: end - first,
-      observedFaceBoxes: shotFrames(result.observedFaceBoxes, first, end),
+      observedFaceBoxes: boxes,
       ...(independent.length && { independentCoverage: independent }),
     };
     const upper = await recoverUpperBodyGaps(shot, clock, seen, source, track, signal);

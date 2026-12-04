@@ -537,9 +537,10 @@ async function collectPortraitEvidence(
   for await (const [frame, picture] of readPictures([...requests.keys()])) {
     signal.throwIfAborted();
     if (!picture) continue;
+    const faces = Array.isArray(samples) ? samples[frame] : await samples.at(frame);
     for (const { track, box, rank } of requests.get(frame)) {
       const [x, y] = box;
-      const face = samples[frame].find(
+      const face = faces.find(
         (f) => f.box.xmin / width === x && f.box.ymin / height === y,
       );
       const record = evidence[track];
@@ -4037,14 +4038,16 @@ function toClipSpan(span, first) {
 }
 
 async function analyzeFaceShots(input, evidence, services) {
-  const { samples, observations, supplemental, times, width, height, model, starts } = evidence;
+  const { detectionPages, samples, observations, supplemental, times, width, height, model, starts } = evidence;
   const { readPictures, embed, track, parallelTracking, signal } = services;
   const { fps, frameCount } = input.analysis;
   const shots = [], portraits = [];
+  const shotEvidence = (first, end) => detectionPages ? detectionPages.shot(first,end,width,height) :
+    {seen:shotFrames(observations,first,end),coverage:shotFrames(supplemental,first,end)};
   const boundaries = [...starts, frameCount];
   let first = 0;
   for (const end of boundaries) {
-    const seen = shotFrames(observations, first, end);
+    const {seen} = await shotEvidence(first,end);
     const clock = shotFrames(times, first, end);
     const appearances = groupFaceAppearances(seen, clock);
     // Portrait sampling and person IDs belong to the entire clip.
@@ -4052,7 +4055,7 @@ async function analyzeFaceShots(input, evidence, services) {
       appearance.first += first;
       portraits.push(appearance);
     }
-    shots.push({ first, end, seen, clock, appearances });
+    shots.push({ first, end, appearances });
     first = end;
   }
   const confirmsIdentity = await groupFacePortraits(readPictures, portraits,
@@ -4060,10 +4063,14 @@ async function analyzeFaceShots(input, evidence, services) {
   const result = {
     detectorVersion: FACE_DETECTION_VERSION, detectorModel: model, fps, frames: frameCount,
     ...(starts.length && { shotStarts: starts }),
-    appearances: [], observedFaceBoxes: observations.map(row => row.map(face => face.box)),
+    appearances: [], observedFaceBoxes: [],
   };
-  for (const { first, end, seen, clock, appearances } of shots) {
+  for (const { first, end, appearances } of shots) {
     signal.throwIfAborted();
+    const {seen,coverage} = await shotEvidence(first,end);
+    const clock = shotFrames(times,first,end);
+    const boxes = seen.map(row => row.map(face => face.box));
+    for(const row of boxes) result.observedFaceBoxes.push(row);
     // Restore shot-local indices while retaining the portrait evidence keyed by track.
     for (const appearance of appearances) appearance.first -= first;
     const source = {
@@ -4073,9 +4080,9 @@ async function analyzeFaceShots(input, evidence, services) {
     const recovered = await recoverClipFaceCoverage({
       appearances, observations: seen, sourceTimes: clock, source, confirmsIdentity,
     }, track, signal);
-    const independent = independentFaceCoverage(shotFrames(supplemental, first, end), seen, clock);
+    const independent = independentFaceCoverage(coverage, seen, clock);
     const shot = { ...recovered, fps, frames: end - first,
-      observedFaceBoxes: shotFrames(result.observedFaceBoxes, first, end),
+      observedFaceBoxes: boxes,
       ...(independent.length && { independentCoverage: independent }),
     };
     const upper = await recoverUpperBodyGaps(shot, clock, seen, source, track, signal);
@@ -4119,6 +4126,7 @@ async function analyzeFaces(
   input,
   {
     detect,
+    detectionPages,
     prepareWindows = (windows) => windows,
     pictureAt,
     embed,
@@ -4146,7 +4154,7 @@ async function analyzeFaces(
   )
     throw Error("Invalid face analysis range");
   const start = input.sourceRange.startSeconds;
-  const samples = [],
+  const observations = [], samples = [],
     supplemental = [],
     times = [];
   let width = 0,
@@ -4165,6 +4173,7 @@ async function analyzeFaces(
       throw Error("Inconsistent face detection window");
     ({ width, height } = data.frameSize);
     model = data.model;
+    const rows = [], coverageRows = [];
     let cursor = 0;
     for (let f = 0; f < count; f++) {
       const time = start + (first + f) / fps;
@@ -4183,15 +4192,20 @@ async function analyzeFaces(
           sample.sourceTimeSeconds <= time && time < next.sourceTimeSeconds;
         if (!held) throw Error("Missing source frame in face analysis");
       }
-      samples.push(sample.faces);
-      supplemental.push(sample.coverage ?? []);
+      rows.push(sample.faces);
+      coverageRows.push(sample.coverage ?? []);
       times.push(sample.sourceTimeSeconds);
+    }
+    if (detectionPages) await detectionPages.write(first, rows, coverageRows);
+    else {
+      for (const row of normalizeFaceSamples(rows, width, height)) observations.push(row);
+      for (const row of rows) samples.push(row);
+      for (const row of coverageRows) supplemental.push(row);
     }
     await progress(first + count);
   }
-  const observations = normalizeFaceSamples(samples, width, height);
   return analyzeFaceShots(input, {
-    samples, observations, supplemental, times, width, height, model, starts: shotStarts,
+    detectionPages, samples: detectionPages ?? samples, observations, supplemental, times, width, height, model, starts: shotStarts,
   }, { readPictures, embed, track, parallelTracking, signal });
 }
 module.exports = { analyzeFaces };
@@ -4342,6 +4356,116 @@ function portraitFrame(rgb, width, height, encode) {
   };
 }
 module.exports = { portraitFrame };
+  },
+  // --- lib/face-analysis-pages.cjs (embedded verbatim) ---
+  "lib/face-analysis-pages.cjs": function (module, exports, require) {
+'use strict';
+// Lossless paged wire format consumed by the Selects face analysis reader.
+const facePageBytes = 256 * 1024;
+const spans = [
+  "appearances",
+  "coverageOnly",
+  "continuations",
+  "guardContinuations",
+  "observedContinuations",
+  "independentCoverage",
+  "upperBodyGaps"
+];
+const arrays = ["shotStarts", "observedFaceBoxes", ...spans];
+async function facePageDigest(bytes) {
+  const hash = await crypto.subtle.digest("SHA-256", new Uint8Array(bytes));
+  return Array.from(
+    new Uint8Array(hash),
+    (b) => b.toString(16).padStart(2, "0")
+  ).join("");
+}
+function* records(doc, fields) {
+  for (const field of fields) {
+    if (field === "shotStarts") {
+      const frames = doc.shotStarts;
+      for (let i = 0; i < frames.length; i += 256)
+        yield [field, "values", frames.slice(i, i + 256)];
+    } else if (field === "observedFaceBoxes") {
+      for (const boxes of doc.observedFaceBoxes) {
+        yield [field, "frame", boxes.slice(0, 256)];
+        for (let i = 256; i < boxes.length; i += 256)
+          yield [field, "more", boxes.slice(i, i + 256)];
+      }
+    } else
+      for (const span of doc[field]) {
+        const { boxes, recoveredPrefix, ...meta } = span;
+        yield [field, "span", meta];
+        for (let i = 0; i < boxes.length; i += 256)
+          yield [field, "more", boxes.slice(i, i + 256)];
+        if (recoveredPrefix) {
+          const { boxes: prefix, ...metadata } = recoveredPrefix;
+          yield [field, "prefix", metadata];
+          for (let i = 0; i < prefix.length; i += 256)
+            yield [field, "more", prefix.slice(i, i + 256)];
+        }
+      }
+  }
+}
+async function writeFacePages(doc, write, signal) {
+  const columns = arrays.filter((k) => doc[k] !== void 0);
+  const header = { ...doc };
+  for (const k of columns) Reflect.deleteProperty(header, k);
+  const pages = [], encoder = new TextEncoder();
+  const written = /* @__PURE__ */ new Set();
+  let lines = [], size = 2;
+  async function flush() {
+    const bytes = encoder.encode("[" + lines.join(",") + "]");
+    const id = await facePageDigest(bytes);
+    if (!written.has(id)) {
+      await write(id, bytes);
+      written.add(id);
+    }
+    pages.push(id);
+    lines = [];
+    size = 2;
+  }
+  for (const record of records(doc, columns)) {
+    signal.throwIfAborted();
+    const line = JSON.stringify(record), length = encoder.encode(line).length + 1;
+    if (length + 2 > facePageBytes) throw Error("Face analysis record exceeds the supported size");
+    if (size + length > facePageBytes) await flush();
+    lines.push(line);
+    size += length;
+  }
+  if (lines.length) await flush();
+  signal.throwIfAborted();
+  return { format: "selects-face-pages-1", header, columns, pages };
+}
+
+module.exports = { writeFacePages };
+  },
+  // --- lib/face-portrait-files.cjs (embedded verbatim) ---
+  "lib/face-portrait-files.cjs": function (module, exports, require) {
+'use strict';
+
+// Publish the same crop used for grouping, once per distinct image in this job.
+async function storeFacePortraits(appearances, write, signal) {
+  const stored = new Map();
+  for (const appearance of appearances) {
+    const image = appearance.portrait;
+    if (!image) continue;
+    signal.throwIfAborted();
+    let id = stored.get(image);
+    if (!id) {
+      const match = /^data:image\/(png|jpeg);base64,([A-Za-z0-9+/]+=*)$/.exec(image);
+      if (!match) throw new Error('Invalid generated face portrait');
+      const bytes = Uint8Array.from(atob(match[2]), char => char.charCodeAt(0));
+      const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+      id = Array.from(hash, byte => byte.toString(16).padStart(2, '0')).join('')
+        + (match[1] === 'png' ? '.png' : '.jpg');
+      await write('portraits/' + id, bytes);
+      stored.set(image, id);
+    }
+    appearance.portraitId = id;
+    delete appearance.portrait;
+  }
+}
+module.exports = { storeFacePortraits };
   },
   // --- lib/region-appearance.cjs (embedded verbatim) ---
   "lib/region-appearance.cjs": function (module, exports, require) {
@@ -5817,6 +5941,8 @@ function requireShared(id) {
 }
 const analysis = requireShared("lib/analyze-faces.cjs");
 const portraits = requireShared("lib/portrait-evidence.cjs");
+const facePages = requireShared("lib/face-analysis-pages.cjs");
+const portraitFiles = requireShared("lib/face-portrait-files.cjs");
 const followRegion = requireShared("lib/follow-region.cjs");
 const regionTrack = requireShared("lib/web-region-track.cjs");
 // Web runtime contract v1 for selects-ai-runtime: faces.detect,
@@ -5854,7 +5980,7 @@ const regionTrack = requireShared("lib/web-region-track.cjs");
 //                   ({ path, size, sha256 })
 //   download(pin)   resolves verified bytes for { url, size, sha256 }
 //   importModule(bytes)  imports verified JavaScript module bytes
-//   writeOutput(relativePath, bytes)  person.matte only: stores one job output file
+//   writeOutput(relativePath, bytes)  stores one private job output file
 //   emitProgress({ step, completed?, total? }), signal
 // and receives { files: { <detections|manifest>: { name, mediaType, json } }, metrics, diagnostics }.
 const yunetDecode = requireShared("lib/yunet-decode.cjs");
@@ -6446,6 +6572,8 @@ async function runFaceAnalysis(context) {
         } catch(error){signal.throwIfAborted();return null;}
       }
     });
-    return {files:{analysis:{name:'analysis.json',mediaType:'application/json',json:result}},metrics:{frames:result.frames},diagnostics:{}};
+    await portraitFiles.storeFacePortraits(result.appearances, context.writeOutput, signal);
+    const index = await facePages.writeFacePages(result, (hash, bytes) => context.writeOutput('pages/' + hash + '.json', bytes), signal);
+    return {files:{analysis:{name:'analysis.json',mediaType:'application/json',json:index}},metrics:{frames:result.frames},diagnostics:{}};
   } finally { await session.release(); }
 }
