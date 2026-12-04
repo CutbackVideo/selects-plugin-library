@@ -26,7 +26,7 @@ def is_audio(name, data):
 
 def inspect(name, data):
     # Exact Object Tracker workers. Changing the build requires a new binary review.
-    workers = {'plugins/selects-ai-runtime/native/bin/face_coverage': '48756055b58257f8ff9adf4f9fb20202377bdc8342d0b702f14b4b045180e6db', 'plugins/selects-ai-runtime/native/bin/selects-csrt': '738dc6c179381cda7a8fc9551fdd2a3c7cbc0959faa099467f76cb76caeda380', 'plugins/selects-ai-runtime/native/bin/selects-csrt.exe': 'b69605d841b2af23a1330b4e36d4efa92372cdb7fd246adfe8d4895eaed6e801'}
+    workers = {'plugins/selects-ai-runtime/native/bin/face_coverage': 'fb4f77fc7b09434773ae52f20b73b0fd5829b1241260c781b9b177a02d6509de', 'plugins/selects-ai-runtime/native/bin/selects-csrt': '738dc6c179381cda7a8fc9551fdd2a3c7cbc0959faa099467f76cb76caeda380', 'plugins/selects-ai-runtime/native/bin/selects-csrt.exe': 'b69605d841b2af23a1330b4e36d4efa92372cdb7fd246adfe8d4895eaed6e801'}
     workers['plugins/selects-ai-runtime/web/csrt.wasm'] = 'd4c19b6d526db9fc844c0672486f8a8fff4d0092a348b8d4de42145c21511545'
     workers['plugins/selects-ai-runtime/native/bin/selects-nanotrack'] = '0873fd1fd623f6feb1c171d4e4dcc25cb3e866f5f7fcb6e622e488c56096223c'
     workers['plugins/selects-ai-runtime/native/bin/selects-nanotrack.exe'] = '10710cdcca9cac68f35d407d8c2a8c6acafcf7b821e5df6b1325fbd03e754342'
