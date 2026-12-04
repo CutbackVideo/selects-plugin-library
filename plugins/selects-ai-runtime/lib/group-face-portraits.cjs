@@ -2,7 +2,9 @@
 // Compare the inner face in a coordinate system fixed to the eyes. Centering and
 // normalizing luminance reduces the effect of different exposure between shots.
 function similarity(a, b) {
-  return a.reduce((sum, v, i) => sum + v * b[i], 0);
+  let sum = 0;
+  for (let i = 0; i < a.length; i++) sum += a[i] * b[i];
+  return sum;
 }
 async function collectPortraitEvidence(
   readPictures,
@@ -72,6 +74,8 @@ async function groupFacePortraits(
   signal,
   sourceTimes,
   embed,
+  fps,
+  shotStarts,
 ) {
   const evidence = await collectPortraitEvidence(
     readPictures,
@@ -89,27 +93,25 @@ async function groupFacePortraits(
     const sample = evidence[index];
     const signatures = sample.signatures.filter((item) => item !== undefined);
     const features = sample.embeddings.filter(Boolean);
-    const matches = groups
-      .filter((g) => g.lastFrame < track.first)
-      .map((group) => ({
-        group,
-        score: Math.max(
-          -1,
-          ...group.features.flatMap((a) =>
-            features.map((b) => similarity(a, b)),
-          ),
-        ),
-      }))
-      .sort((a, b) => b.score - a.score);
-    // Prefer an extra selected thumbnail to merging an uncertain bystander
-    // with someone the editor may deliberately leave visible.
-    const best = matches[0];
-    let group =
-      best &&
-      best.score >= 0.5 &&
-      best.score - (matches[1]?.score ?? -1) >= 0.07
-        ? best.group
-        : undefined;
+    // Keep the two strongest distinct groups, including ties for the
+    // ambiguity test. Frame overlap always excludes a candidate.
+    let group;
+    let bestScore = -1;
+    let runnerUpScore = -1;
+    for (const candidate of groups) {
+      if (candidate.lastFrame >= track.first) continue;
+      let score = -1;
+      for (const a of candidate.features)
+        for (const b of features) score = Math.max(score, similarity(a, b));
+      if (score > bestScore) {
+        runnerUpScore = bestScore;
+        bestScore = score;
+        group = candidate;
+      } else if (score > runnerUpScore) {
+        runnerUpScore = score;
+      }
+    }
+    if (bestScore < 0.5 || bestScore - runnerUpScore < 0.07) group = undefined;
     if (!group) {
       group = { person: groups.length, lastFrame: 0, features };
       groups.push(group);
@@ -131,6 +133,7 @@ async function groupFacePortraits(
     tracks,
     evidence,
     similarity,
+    { fps, width, height, shotStarts },
   );
   const byTrack = new Map(
     tracks.map((track, index) => [track, evidence[index]]),

@@ -45,3 +45,147 @@ test('runs one scan for a sparse scene', async () => {
   assert.equal(calls, 1);
   assert.equal(actual, found);
 });
+
+test('uses a held VFR picture between consecutive detections', async () => {
+  const { analyzeFaces } = require('../lib/analyze-faces.cjs');
+  const input = { analysis: { fps: 25, frameCount: 5 }, sourceRange: { startSeconds: 0, endSeconds: 0.2 } };
+  const samples = [0, 0.04, 0.16].map((sourceTimeSeconds, index) => ({ index, sourceTimeSeconds, faces: [] }));
+  samples[1].faces = [face(8, 8, 8, 0.9)];
+  const callbacks = {
+    detect: async () => ({ frameSize: { width: 32, height: 32 }, model: {}, samples }),
+    pictureAt: async () => null, progress: () => {}, track: async () => null,
+    signal: new AbortController().signal,
+  };
+  const { observedFaceBoxes } = await analyzeFaces(input, callbacks);
+  const held = [[0.25, 0.25, 0.5, 0.5]];
+  assert.deepEqual(observedFaceBoxes, [[], held, held, held, []]);
+  samples[2].index++;
+  await assert.rejects(analyzeFaces(input, callbacks), /Missing source frame/);
+});
+
+test('prefetches four coverage windows, consumes them in order and drains workers on early exit', async () => {
+  const { prefetchFaceCoverage } = require('../lib/face-coverage.cjs');
+  const starts = [];
+  const drained = [];
+  const finish = [];
+  const windows = Array.from({ length: 7 }, (_, i) => ({
+    range: { startSeconds: i * 5, endSeconds: (i + 1) * 5 },
+  }));
+  const read = ({ sourceRange }, signal) => {
+    const index = starts.push(sourceRange) - 1;
+    return new Promise((resolve) => {
+      finish[index] = () => resolve(index);
+      signal.addEventListener('abort', () => setImmediate(resolve), { once: true });
+    }).finally(() => drained.push(index));
+  };
+  const stream = prefetchFaceCoverage(windows.values(), {}, new AbortController().signal, read);
+  await assert.rejects(async () => {
+    for await (const { range, coverage } of stream) {
+      if (range === windows[0].range) {
+        assert.deepEqual(starts, windows.slice(0, 4).map(w => w.range));
+        finish[2]();
+        finish[0]();
+        assert.equal(await coverage, 0);
+      } else {
+        assert.equal(range, windows[1].range);
+        throw new Error('YuNet failed');
+      }
+    }
+  }, /YuNet failed/);
+  assert.deepEqual(starts, windows.slice(0, 5).map(w => w.range));
+  assert.deepEqual(drained.sort(), [0, 1, 2, 3, 4]);
+});
+
+test('shot detection ignores overlap, brightness flashes and local occlusion on a trimmed editing clock', () => {
+  const { shotBoundaries } = require('../lib/shot-boundaries.cjs');
+  const { observe, starts } = shotBoundaries(10, 25, 10);
+  const w = 64, h = 36;
+  const picture = (fn) => Buffer.from(Array.from({length: w * h * 3},
+    (_, i) => fn(Math.floor(i / 3) % w, Math.floor(i / (3 * w)))));
+  const base = (x, y) => x < w / 2 ? 20 + (y % 10) : 140 + (y % 10);
+  const one = picture(base);
+  const flash = picture((x,y) => base(x,y) + 80);
+  const occluded = picture((x,y) => x > 16 && x < 32 && y > 12 && y < 25 ? 210 : base(x,y));
+  const two = picture((x,y) => 180 - base(x,y));
+  [one, flash, one, occluded, one, two, two].forEach((im, i) => {
+    const time = 10 + i / 25;
+    observe(im,w,h,time);
+    observe(two,w,h,time);
+  });
+  assert.deepEqual(starts,[5]);
+});
+
+test('recognizes a widespread color cut at its original editing frame', () => {
+  const { shotBoundaries } = require('../lib/shot-boundaries.cjs');
+  const { observe, starts } = shotBoundaries(4, 24, 12);
+  const red = Buffer.alloc(64 * 36 * 3);
+  const blue = Buffer.alloc(red.length);
+  for (let i = 0; i < red.length; i += 3) {
+    red[i] = 160;
+    blue[i + 2] = 160;
+  }
+  for (let i = 0; i < 10; i++) {
+    const frame = i < 5 ? red : blue;
+    observe(frame, 64, 36, 4 + i / 24);
+    observe(frame, 64, 36, 4 + i / 24);
+  }
+  assert.deepEqual(starts, [5]);
+});
+
+test('same-position faces in different shots require independent portrait evidence', async () => {
+  const { analyzeFaces } = require('../lib/analyze-faces.cjs');
+  const fps=24, frameCount=24, startSeconds=.25;
+  const input={analysis:{fps,frameCount},sourceRange:{startSeconds,endSeconds:startSeconds+1}};
+  const samples=Array.from({length: frameCount},(_,index)=>({
+    index,sourceTimeSeconds:startSeconds+index/fps,faces:[face(8,8,8,.99)],
+  }));
+  const actual=await analyzeFaces(input,{
+    shotStarts:[8,16],signal:new AbortController().signal,progress:()=>{},
+    detect:async()=>({model:{},frameSize:{width:32,height:32},samples}),
+    pictureAt:async frame=>{
+      const value=frame>=8 && frame<16 ? [0,1] : [1,0];
+      return {alignedFace:()=>value,signature:()=>Float32Array.from(value),portrait:async()=>undefined};
+    },embed:async x=>x,
+  });
+  assert.deepEqual(actual.shotStarts,[8,16]);
+  assert.deepEqual(actual.appearances.map(({first,boxes,person})=>[first,boxes.length,person]),
+    [[0,8,0],[8,8,1],[16,8,0]]);
+});
+
+test('interpolates only mutually matched face measurements and preserves supplemental status', () => {
+  const { interpolateFaces } = require('../lib/native-face-window.cjs');
+  const primary = { box: [.1,.1,.3,.4], landmarks: [{x:10,y:20}], score:.85, coverageOnly:false };
+  const guard = { ...primary, coverageOnly:true };
+  const moved = { ...primary, box:[.12,.12,.32,.42], landmarks:[{x:12,y:22}], score:.95 };
+  assert.deepEqual(interpolateFaces([primary],[{...moved,coverageOnly:true}],.5),[]);
+  assert.deepEqual(interpolateFaces([primary],[],.5),[]);
+  const rows = interpolateFaces([primary,guard],[moved,{...moved,coverageOnly:true}],.5);
+  assert.equal(rows.length,2);
+  for (const row of rows) {
+    assert.ok(Math.abs(row.box[0]-.11)<1e-6);
+    assert.deepEqual(row.landmarks,[{x:11,y:21}]);
+  }
+  assert.equal(rows[0].coverageOnly,false);
+  assert.equal(rows[1].coverageOnly,true);
+  assert.equal(interpolateFaces([primary,{...primary,box:[.11,.1,.31,.4]}],[moved],.5).length,1);
+});
+
+test('adaptive sampling measures changing interiors and preserves source times and cut boundaries', async () => {
+  const { adaptiveSamples } = require('../lib/native-face-window.cjs');
+  const face = { box: [.1,.1,.3,.3], score: .9, coverageOnly: false, landmarks: [] };
+  async function sample(counts, cut) {
+    const measured = [];
+    const { samples, consume } = adaptiveSamples(async index => {
+      measured.push(index);
+      return counts[index] ? [face] : [];
+    }, f => f, (a, b) => a < cut && b >= cut);
+    for (let i = 0; i < counts.length; i++) {
+      await consume({ index: i, sourceTimeSeconds: i / 30, rgb: i }, i === counts.length - 1);
+    }
+    assert.deepEqual(samples.map(s => s.sourceTimeSeconds), counts.map((_, i) => i / 30));
+    return { measured, counts: samples.map(s => s.faces.length) };
+  }
+  assert.deepEqual(await sample([1,1,1,1,1,1], Infinity), { measured: [0,4,5], counts: [1,1,1,1,1,1] });
+  assert.deepEqual(await sample([1,1,1,0,0], Infinity), { measured: [0,4,2], counts: [1,1,1,0,0] });
+  assert.deepEqual(await sample([1,1,0,1,1], 2/30), { measured: [0,2,1,4,3], counts: [1,1,0,1,1] });
+});

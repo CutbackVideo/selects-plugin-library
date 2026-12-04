@@ -5,16 +5,18 @@ const { promisify } = require("node:util");
 const run = promisify(execFile);
 const fs = require("node:fs/promises");
 const { probeVideo, decodeFrames } = require("../lib/video.cjs");
-const { runFaces } = require("./faces-detect.cjs");
+const { prefetchFaceCoverage, mergeFaceCoverage, readFaceCoverage } = require("../lib/face-coverage.cjs");
+const { runFaces, openFaceDetector, YUNET_MODEL_SHA256 } = require("./faces-detect.cjs");
 const { analyzeFaces } = require("../lib/analyze-faces.cjs");
-const { createVerifiedModelSession } = require("../lib/models.cjs");
+const { createVerifiedModelSession, loadVerifiedModelBytes } = require("../lib/models.cjs");
 const { faceEmbedding } = require("../lib/sface.cjs");
 const { portraitFrame } = require("../lib/portrait-evidence.cjs");
 const { trackingFrameCache } = require("../lib/tracking-frame-cache.cjs");
 const { trackingFrameFile } = require("../lib/tracking-frame-file.cjs");
 const { nanoTrackPool } = require("../lib/nanotrack-worker.cjs");
 const { trackRegion } = require("./regions-track.cjs");
-const { writeJson } = require("../lib/files.cjs");
+const { nativeFaceWindows } = require("../lib/native-face-window.cjs");
+const { faceMotionField } = require("../lib/face-motion-field.cjs");
 const { deflateSync, crc32 } = require("node:zlib");
 function portraitPng(rgb) {
   function chunk(name, data) {
@@ -54,6 +56,7 @@ async function analyze(request, config, outputDir, signal, emitProgress) {
   const ort = require(config.ortModule);
   const cache = trackingFrameCache(input, signal, process.platform === "win32");
   const windows = [];
+  const shots = require("../lib/shot-boundaries.cjs").shotBoundaries(input.sourceRange.startSeconds, fps, frameCount);
   let width, height;
   async function pictureAt(frame) {
     const { stdout } = await run(
@@ -101,7 +104,9 @@ async function analyze(request, config, outputDir, signal, emitProgress) {
     frameFile &&
       ((r, w, h) => cache.frameAligned && frameFile.indexFor(r, w, h)),
   );
-  let recognizer;
+  const nativeDetector = nativeFaceWindows(input, config, shots, signal);
+  const sharedMotion = faceMotionField(input, config.tools.ffmpeg, scratch, signal);
+  let recognizer, detector, modelBytes;
   try {
     recognizer = await createVerifiedModelSession(ort, config.models.sface, {
       executionProviders: ["cpu"],
@@ -111,10 +116,15 @@ async function analyze(request, config, outputDir, signal, emitProgress) {
     return await analyzeFaces(input, {
       embed: (pixels) => faceEmbedding(ort, recognizer, pixels),
       parallelTracking: true,
+      shotStarts: shots.starts,
       signal,
       progress: (completed) =>
         emitProgress({ step: "faces.analyze", completed, total: frameCount }),
-      async detect(sourceRange) {
+      prepareWindows:
+        process.platform === "darwin"
+          ? (windows) => prefetchFaceCoverage(windows, input.source, signal)
+          : undefined,
+      async detect(sourceRange, coverage) {
         const req = {
           ...request,
           task: "faces.detect",
@@ -135,16 +145,28 @@ async function analyze(request, config, outputDir, signal, emitProgress) {
         windows.push({ req, video });
         if (cache.frameAligned) frameFile?.prepare(windows[0].video);
         ({ width, height } = video);
+        const samples = await nativeDetector.read(req, video, () => {
+          modelBytes ??= loadVerifiedModelBytes({ path: config.models.yunet.path, sha256: YUNET_MODEL_SHA256 });
+          return modelBytes;
+        });
+        if (samples) {
+          mergeFaceCoverage(samples, await (coverage ?? readFaceCoverage(req.input, signal)));
+          return { samples, frameSize: { width, height },
+            model: { id: "yunet-2023mar", sha256: YUNET_MODEL_SHA256 } };
+        }
+        detector ??= await openFaceDetector(ort, config);
         await runFaces({
+          detector,
           request: req,
+          coverage,
           config,
           outputDir: scratch,
           ort,
           video,
           signal,
           emitProgress: () => {},
-          frames: () =>
-            decodeFrames(
+          frames: async function* () {
+            for await (const frame of decodeFrames(
               config,
               req,
               video,
@@ -155,7 +177,11 @@ async function analyze(request, config, outputDir, signal, emitProgress) {
                 decodedFrames: 0,
               },
               { reuseFrameBuffer: process.platform === "win32" },
-            ),
+            )) {
+              shots.observe(frame.rgb, width, height, frame.sourceTimeSeconds);
+              yield frame;
+            }
+          },
         });
         return JSON.parse(
           await fs.readFile(path.join(scratch, "faces.json"), "utf8"),
@@ -170,7 +196,15 @@ async function analyze(request, config, outputDir, signal, emitProgress) {
               exactPortraitClock(windows[0]?.video, fps)
             ))
         ) {
-          for (const frame of frames) yield [frame, await pictureAt(frame)];
+          const { readSeekPortraits } = require("../lib/portrait-seek-frames.cjs");
+          async function* decode({ req, video }, indices) {
+            for await (const frame of decodeFrames(
+              config, req, video, signal, () => {},
+              { decoderWaitMs: 0, decodedFrames: 0 },
+              { frameIndices: indices, reuseFrameBuffer: true },
+            )) yield [frame.index, portraitFrame(frame.rgb, width, height, portraitPng)];
+          }
+          yield* readSeekPortraits(frames, windows, input, decode, pictureAt, signal);
           return;
         }
         const pending = frames.sort((a, b) => a - b);
@@ -206,8 +240,10 @@ async function analyze(request, config, outputDir, signal, emitProgress) {
           }
         }
       },
-      track: async ({ startSeconds, ...tracking }) =>
-        trackRegion(
+      track: async ({ startSeconds, ...tracking }) => {
+        const motion = await sharedMotion.follow(startSeconds, tracking);
+        if (motion) return motion;
+        return trackRegion(
           { source: input.source, sourceRange: { startSeconds }, tracking },
           config.tools.ffmpeg,
           signal,
@@ -217,14 +253,15 @@ async function analyze(request, config, outputDir, signal, emitProgress) {
         ).catch((error) => {
           signal.throwIfAborted();
           return null;
-        }),
+        });
+      },
     });
   } finally {
     try {
-      await Promise.all([pool.close(), frameFile?.close()]);
+      await Promise.all([pool.close(), frameFile?.close(), sharedMotion.close(), nativeDetector.close()]);
     } finally {
       try {
-        await recognizer?.release();
+        await Promise.all([recognizer?.release(), detector?.release()]);
       } finally {
         await fs.rm(scratch, { recursive: true, force: true });
       }

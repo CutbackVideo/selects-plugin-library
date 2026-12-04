@@ -210,19 +210,181 @@ module.exports = {
   groupFaceAppearances,
 };
   },
+  // --- lib/face-portrait-handoffs.cjs (embedded verbatim) ---
+  "lib/face-portrait-handoffs.cjs": function (module, exports, require) {
+"use strict";
+
+// A broadcast transition may briefly show both the inset and the new close-up.
+// Use separate source pictures on both sides of that transition.
+function portraitAgreement(left, right, similarity) {
+  const leftBest = left.map(() => -1);
+  const rightBest = right.map(() => -1);
+  for (let i = 0; i < left.length; i++) {
+    for (let j = 0; j < right.length; j++) {
+      const score = similarity(left[i], right[j]);
+      leftBest[i] = Math.max(leftBest[i], score);
+      rightBest[j] = Math.max(rightBest[j], score);
+    }
+  }
+  leftBest.sort((a, b) => b - a);
+  rightBest.sort((a, b) => b - a);
+  return { peak: leftBest[0], support: Math.min(leftBest[1], rightBest[1]) };
+}
+
+function confirmedPortraitHandoffs(tracks, evidence, frame, overlap, similarity, canJoin) {
+  const { fps, width, height } = frame;
+  const gap = Math.ceil(0.45 * fps);
+  const large = ([left, top, right, bottom]) =>
+    Math.min((right - left) * width, (bottom - top) * height) >= 32;
+  const rows = [];
+  tracks.forEach((track, i) => {
+    if (track.boxes.length < 0.4 * fps) return;
+    const { embeddings, signatureTimes } = evidence[i];
+    const samples = new Map();
+    embeddings.forEach((vector, k) => {
+      if (vector && Number.isFinite(signatureTimes[k])) samples.set(signatureTimes[k], vector);
+    });
+    if (samples.size >= 2) rows.push({
+      track, first: track.first, last: track.first + track.boxes.length - 1,
+      vectors: [...samples.values()],
+    });
+  });
+  const byEnd = rows.filter(row => large(row.track.boxes.at(-1))).sort((a, b) => a.last - b.last);
+  const byStart = rows.filter(row => large(row.track.boxes[0])).sort((a, b) => a.first - b.first);
+  const edges = [];
+  const neighbors = new Map();
+  let first = 0;
+  for (const after of byStart) {
+    while (first < byEnd.length && byEnd[first].last < after.first - gap - 1) first++;
+    for (let i = first; i < byEnd.length && byEnd[i].last < after.first + overlap; i++) {
+      const before = byEnd[i];
+      const a = before.track.person;
+      const b = after.track.person;
+      if (a === b || !canJoin(before.track, after.track, overlap)) continue;
+      const { peak, support } = portraitAgreement(before.vectors, after.vectors, similarity);
+      if (peak < 0.56) continue;
+      const edge = { before: before.track, after: after.track, time: after.first, a, b, peak, support };
+      edges.push(edge);
+      for (const id of [a, b]) {
+        if (!neighbors.has(id)) neighbors.set(id, []);
+        neighbors.get(id).push(edge);
+      }
+    }
+  }
+  const samePair = (first, second) =>
+    (first.a === second.a && first.b === second.b) ||
+    (first.a === second.b && first.b === second.a);
+  const clear = edges.filter(edge => {
+    if (edge.peak < 0.78 || edge.support < 0.69) return false;
+    // The same speaker can move on to a third shot later. Only a rival at
+    // this transition competes with the current match.
+    return [edge.a, edge.b].every(id => !neighbors.get(id).some(other =>
+      !samePair(edge, other) &&
+      Math.abs(other.time - edge.time) <= gap + overlap && other.support >= edge.support - 0.07));
+  });
+  return clear.sort((a, b) => b.support - a.support);
+}
+
+module.exports = { confirmedPortraitHandoffs };
+  },
+  // --- lib/returning-face-portraits.cjs (embedded verbatim) ---
+  "lib/returning-face-portraits.cjs": function (module, exports, require) {
+"use strict";
+
+// A long close-up may produce a single uninterrupted appearance. Match two
+// different source portraits on each side of a cut, even if each side has
+// only one face track.
+function independentMatches(left, right, similarity) {
+  let peak = -1, bestLeft, bestRight;
+  const pairs = [];
+  for (const a of left) for (const b of right) {
+    if (a.shot === b.shot) continue;
+    const score = similarity(a.vector, b.vector);
+    pairs.push({ a, b, score });
+    if (score > peak) {
+      peak = score;
+      bestLeft = a;
+      bestRight = b;
+    }
+  }
+  let support = -1;
+  for (const pair of pairs) {
+    if (pair.a !== bestLeft && pair.b !== bestRight) support = Math.max(support, pair.score);
+  }
+  return { peak, support };
+}
+
+function returningFacePairs(tracks, evidence, frame, similarity, canJoin) {
+  const { width, height, fps, shotStarts } = frame;
+  if (!shotStarts?.length) return [];
+  // Reserve cross-shot identity recovery for prominent faces at any resolution.
+  const minCloseUpSize = Math.max(32, Math.min(width, height) / 8);
+  const groups = new Map();
+  for (const [i, track] of tracks.entries()) {
+    if (track.boxes.length < Math.ceil(.4 * fps)) continue;
+    const size = ([l, t, r, b]) => Math.min((r - l) * width, (b - t) * height);
+    const extent = Math.max(size(track.boxes[0]), size(track.boxes.at(-1)));
+    if (extent < minCloseUpSize) continue;
+    const views = new Map();
+    const { signatureTimes, embeddings } = evidence[i];
+    const shot = shotStarts.findLast(start => start <= track.first) ?? 0;
+    embeddings.forEach((vector, j) => {
+      const time = signatureTimes[j];
+      if (vector && Number.isFinite(time)) views.set(time, { vector, shot });
+    });
+    if (views.size < 2) continue;
+    if (!groups.has(track.person)) groups.set(track.person, []);
+    groups.get(track.person).push({ track, views, weight: extent * Math.sqrt(track.boxes.length) });
+  }
+  const candidates = [...groups.values()].map(group => {
+    group.sort((a, b) => b.weight - a.weight);
+    const views = new Map(group.slice(0, 3).flatMap(appearance => [...appearance.views]));
+    return { track: group[0].track, weight: group[0].weight, views: [...views.values()] };
+  }).sort((a, b) => b.weight - a.weight).slice(0, 128);
+
+  const edges = [], neighbors = new Map();
+  for (const row of candidates) neighbors.set(row, []);
+  for (let i = 0; i < candidates.length; i++) {
+    const a = candidates[i];
+    for (const b of candidates.slice(i + 1)) {
+      if (!canJoin(a.track, b.track, 0)) continue;
+      const { peak, support } = independentMatches(a.views, b.views, similarity);
+      if (peak < .50 || support < .43) continue;
+      const score = Math.min(peak, support + .09);
+      edges.push({ a, b, peak, support, score });
+      neighbors.get(a).push({ other: b, score });
+      neighbors.get(b).push({ other: a, score });
+    }
+  }
+  const hasRival = (a, b, score) => neighbors.get(a).some(neighbor =>
+    neighbor.other !== b && neighbor.score >= score - .075 &&
+    !canJoin(neighbor.other.track, b.track, 0));
+  return edges.filter(({ a, b, peak, support, score }) =>
+    peak >= .64 && support >= .55 && !hasRival(a, b, score) && !hasRival(b, a, score))
+    .sort((a, b) => b.score - a.score)
+    .map(({ a, b }) => [a.track, b.track]);
+}
+
+module.exports = { returningFacePairs };
+  },
   // --- lib/reconcile-face-groups.cjs (embedded verbatim) ---
   "lib/reconcile-face-groups.cjs": function (module, exports, require) {
 "use strict";
 
-function overlaps(left, right) {
+const { confirmedPortraitHandoffs } = require("./face-portrait-handoffs.cjs");
+
+const { returningFacePairs } = require("./returning-face-portraits.cjs");
+
+function overlaps(left, right, allowance = 0) {
   let i = 0,
     j = 0;
   while (i < left.length && j < right.length) {
     const a = left[i],
       b = right[j];
-    if (a.first + a.boxes.length <= b.first) i++;
-    else if (b.first + b.boxes.length <= a.first) j++;
-    else return true;
+    const aEnd = a.first + a.boxes.length, bEnd = b.first + b.boxes.length;
+    if (Math.min(aEnd, bEnd) - Math.max(a.first, b.first) > allowance) return true;
+    if (aEnd <= bEnd) i++;
+    else j++;
   }
   return false;
 }
@@ -248,7 +410,7 @@ function corroboration(left, right, similarity) {
   return 0;
 }
 
-function reconcileFaceGroups(tracks, evidence, similarity) {
+function reconcileFaceGroups(tracks, evidence, similarity, frame = {}) {
   const groups = new Map();
   tracks.forEach((track, i) => {
     if (!groups.has(track.person))
@@ -290,10 +452,13 @@ function reconcileFaceGroups(tracks, evidence, similarity) {
   const clear = edges.filter(
     ({ a, b, score }) => !ambiguous(a, b, score) && !ambiguous(b, a, score),
   );
-  for (const edge of clear.sort((a, b) => b.score - a.score)) {
-    const a = groups.get(edge.a.members[0].person),
-      b = groups.get(edge.b.members[0].person);
-    if (a === b || overlaps(a.members, b.members)) continue;
+  function canJoin(left, right, allowance) {
+    const a = groups.get(left.person), b = groups.get(right.person);
+    return a !== b && !overlaps(a.members, b.members, allowance);
+  }
+  function join(left, right, allowance) {
+    if (!canJoin(left, right, allowance)) return;
+    const a = groups.get(left.person), b = groups.get(right.person);
     const [keep, merge] =
       a.members[0].person < b.members[0].person ? [a, b] : [b, a];
     for (const track of merge.members) {
@@ -306,6 +471,18 @@ function reconcileFaceGroups(tracks, evidence, similarity) {
       .concat(merge.members)
       .sort((a, b) => a.first - b.first);
   }
+  for (const edge of clear.sort((a, b) => b.score - a.score)) {
+    join(edge.a.members[0], edge.b.members[0], 0);
+  }
+  if (Number.isFinite(frame.fps) && frame.fps > 0) {
+    const overlap = Math.max(1, Math.floor(0.1 * frame.fps));
+    for (const edge of confirmedPortraitHandoffs(tracks, evidence, frame, overlap, similarity, canJoin)) {
+      join(edge.before, edge.after, overlap);
+    }
+    for (const [left, right] of returningFacePairs(tracks, evidence, frame, similarity, canJoin)) {
+      join(left, right, 0);
+    }
+  }
 }
 module.exports = { reconcileFaceGroups };
   },
@@ -315,7 +492,9 @@ module.exports = { reconcileFaceGroups };
 // Compare the inner face in a coordinate system fixed to the eyes. Centering and
 // normalizing luminance reduces the effect of different exposure between shots.
 function similarity(a, b) {
-  return a.reduce((sum, v, i) => sum + v * b[i], 0);
+  let sum = 0;
+  for (let i = 0; i < a.length; i++) sum += a[i] * b[i];
+  return sum;
 }
 async function collectPortraitEvidence(
   readPictures,
@@ -385,6 +564,8 @@ async function groupFacePortraits(
   signal,
   sourceTimes,
   embed,
+  fps,
+  shotStarts,
 ) {
   const evidence = await collectPortraitEvidence(
     readPictures,
@@ -402,27 +583,25 @@ async function groupFacePortraits(
     const sample = evidence[index];
     const signatures = sample.signatures.filter((item) => item !== undefined);
     const features = sample.embeddings.filter(Boolean);
-    const matches = groups
-      .filter((g) => g.lastFrame < track.first)
-      .map((group) => ({
-        group,
-        score: Math.max(
-          -1,
-          ...group.features.flatMap((a) =>
-            features.map((b) => similarity(a, b)),
-          ),
-        ),
-      }))
-      .sort((a, b) => b.score - a.score);
-    // Prefer an extra selected thumbnail to merging an uncertain bystander
-    // with someone the editor may deliberately leave visible.
-    const best = matches[0];
-    let group =
-      best &&
-      best.score >= 0.5 &&
-      best.score - (matches[1]?.score ?? -1) >= 0.07
-        ? best.group
-        : undefined;
+    // Keep the two strongest distinct groups, including ties for the
+    // ambiguity test. Frame overlap always excludes a candidate.
+    let group;
+    let bestScore = -1;
+    let runnerUpScore = -1;
+    for (const candidate of groups) {
+      if (candidate.lastFrame >= track.first) continue;
+      let score = -1;
+      for (const a of candidate.features)
+        for (const b of features) score = Math.max(score, similarity(a, b));
+      if (score > bestScore) {
+        runnerUpScore = bestScore;
+        bestScore = score;
+        group = candidate;
+      } else if (score > runnerUpScore) {
+        runnerUpScore = score;
+      }
+    }
+    if (bestScore < 0.5 || bestScore - runnerUpScore < 0.07) group = undefined;
     if (!group) {
       group = { person: groups.length, lastFrame: 0, features };
       groups.push(group);
@@ -444,6 +623,7 @@ async function groupFacePortraits(
     tracks,
     evidence,
     similarity,
+    { fps, width, height, shotStarts },
   );
   const byTrack = new Map(
     tracks.map((track, index) => [track, evidence[index]]),
@@ -1165,7 +1345,7 @@ async function bridgeUnassignedFaceGaps(
     Math.min(MAX_STEPS, Math.floor(source.fps * MAX_MOVING_SECONDS + 1e-6)),
   );
   const result = [];
-  const budget = faceTargetLaneLimit(sourceTimes.length);
+  const budget = faceTargetLaneLimit(source.clipFrameCount ?? sourceTimes.length);
   const confirmed = [];
   const incoming = new Map();
   const outgoing = new Map();
@@ -1317,7 +1497,7 @@ async function completeMotionVerifiedCoverage(
     }
   }
   const result = [];
-  const budget = faceTargetLaneLimit(sourceTimes.length);
+  const budget = faceTargetLaneLimit(source.clipFrameCount ?? sourceTimes.length);
   for (const gap of proposals.slice(0, MAX_CHECKS)) {
     signal.throwIfAborted();
     try {
@@ -1598,7 +1778,7 @@ async function continueFaceCoverage(
     ),
   );
   signal.throwIfAborted();
-  const limit = faceTargetLaneLimit(frames);
+  const limit = faceTargetLaneLimit(source.clipFrameCount ?? frames);
   const occupied = observed.map((boxes, i) => [...boxes, ...guardBoxes[i]]);
   const result = [];
   for (const span of recovered) {
@@ -1674,8 +1854,8 @@ function protectUnassignedFaces(samples, sourceTimes, observed) {
     });
   });
 }
-function packFaceCoverage(frames, appearances, protection) {
-  const remaining = Array(frames).fill(faceTargetLaneLimit(frames));
+function packFaceCoverage(frames, appearances, protection, clipFrames = frames) {
+  const remaining = Array(frames).fill(faceTargetLaneLimit(clipFrames));
   for (const { first, boxes } of appearances)
     boxes.forEach((_, i) => remaining[first + i]--);
   const byFrame = Array.from({ length: frames }, () => []);
@@ -2210,7 +2390,7 @@ async function recoverFaceCoverageFromObservations(
     ),
   );
   signal.throwIfAborted();
-  const budget = faceTargetLaneLimit(times.length);
+  const budget = faceTargetLaneLimit(source.clipFrameCount ?? times.length);
   const result = [];
   for (const path of checked) {
     if (!path) continue;
@@ -2413,7 +2593,7 @@ async function recoverFaceTrackStarts(
   for (const { first, boxes } of tracks) {
     for (let i = first; i < first + boxes.length; i++) counts[i]++;
   }
-  const limit = faceTargetLaneLimit(sourceTimes.length);
+  const limit = faceTargetLaneLimit(source.clipFrameCount ?? sourceTimes.length);
   return tracks.map((track) => {
     const recoveredPrefix = recovered.get(track);
     return recoveredPrefix && reservePrefix(recoveredPrefix, counts, limit)
@@ -2541,7 +2721,7 @@ async function recoverClipFaceCoverage(
   const coverageOnly = packFaceCoverage(observations.length, tracked, [
     ...protectedGaps,
     ...observedGuards,
-  ]);
+  ], source.clipFrameCount);
   const interpolated = interpolateFaceGuardGaps(observedGuards, sourceTimes);
   if (!trackRegion) {
     return {
@@ -2617,34 +2797,6 @@ async function recoverClipFaceCoverage(
 }
 
 module.exports = { recoverClipFaceCoverage };
-  },
-  // --- lib/independent-face-coverage.cjs (embedded verbatim) ---
-  "lib/independent-face-coverage.cjs": function (module, exports, require) {
-"use strict";
-const { faceBoxOverlap } = require("./face-appearances.cjs");
-const { adjacentSourceFrames } = require("./face-coverage-only.cjs");
-function independentFaceCoverage(supplemental, primary, sourceTimes) {
-  return supplemental.flatMap((faces, first) => {
-    if (!faces.length) return [];
-    const peers = [...primary[first]];
-    for (const neighbor of adjacentSourceFrames(sourceTimes, first))
-      peers.push(...supplemental[neighbor]);
-    const accepted = [];
-    for (const { box, score } of [...faces].sort((a, b) => b.score - a.score)) {
-      if (
-        score < 0.62 &&
-        !peers.some((peer) => faceBoxOverlap(peer.box, box) >= 0.35)
-      )
-        continue;
-      if (accepted.some((span) => faceBoxOverlap(span.boxes[0], box) >= 0.5))
-        continue;
-      accepted.push({ first, boxes: [box] });
-    }
-    return accepted;
-  });
-}
-
-module.exports = { independentFaceCoverage };
   },
   // --- lib/face-track-evidence.cjs (embedded verbatim) ---
   "lib/face-track-evidence.cjs": function (module, exports, require) {
@@ -3741,6 +3893,34 @@ async function recoverUpperBodyGaps(
 
 module.exports = { recoverUpperBodyGaps };
   },
+  // --- lib/independent-face-coverage.cjs (embedded verbatim) ---
+  "lib/independent-face-coverage.cjs": function (module, exports, require) {
+"use strict";
+const { faceBoxOverlap } = require("./face-appearances.cjs");
+const { adjacentSourceFrames } = require("./face-coverage-only.cjs");
+function independentFaceCoverage(supplemental, primary, sourceTimes) {
+  return supplemental.flatMap((faces, first) => {
+    if (!faces.length) return [];
+    const peers = [...primary[first]];
+    for (const neighbor of adjacentSourceFrames(sourceTimes, first))
+      peers.push(...supplemental[neighbor]);
+    const accepted = [];
+    for (const { box, score } of [...faces].sort((a, b) => b.score - a.score)) {
+      if (
+        score < 0.62 &&
+        !peers.some((peer) => faceBoxOverlap(peer.box, box) >= 0.35)
+      )
+        continue;
+      if (accepted.some((span) => faceBoxOverlap(span.boxes[0], box) >= 0.5))
+        continue;
+      accepted.push({ first, boxes: [box] });
+    }
+    return accepted;
+  });
+}
+
+module.exports = { independentFaceCoverage };
+  },
   // --- lib/match-face-subjects.cjs (embedded verbatim) ---
   "lib/match-face-subjects.cjs": function (module, exports, require) {
 function alignedThumbnailScore(a, b) {
@@ -3832,25 +4012,114 @@ function matchFaceSubjects(appearances, references) {
 }
 module.exports = { matchFaceSubjects };
   },
+  // --- lib/analyze-face-shots.cjs (embedded verbatim) ---
+  "lib/analyze-face-shots.cjs": function (module, exports, require) {
+"use strict";
+const { groupFaceAppearances } = require("./face-appearances.cjs");
+const { groupFacePortraits } = require("./group-face-portraits.cjs");
+const { recoverClipFaceCoverage } = require("./recover-clip-face-coverage.cjs");
+const { recoverUpperBodyGaps } = require("./recover-upper-body-gaps.cjs");
+const { independentFaceCoverage } = require("./independent-face-coverage.cjs");
+const { FACE_DETECTION_VERSION } = require("./clip-face-analysis.cjs");
+const { matchFaceSubjects } = require("./match-face-subjects.cjs");
+
+function shotFrames(rows, first, end) {
+  return first === 0 && end === rows.length ? rows : rows.slice(first, end);
+}
+
+function toClipSpan(span, first) {
+  if (!first) return span;
+  return {
+    ...span,
+    first: first + span.first,
+    ...(span.anchorFrames && { anchorFrames: span.anchorFrames.map(frame => first + frame) }),
+  };
+}
+
+async function analyzeFaceShots(input, evidence, services) {
+  const { samples, observations, supplemental, times, width, height, model, starts } = evidence;
+  const { readPictures, embed, track, parallelTracking, signal } = services;
+  const { fps, frameCount } = input.analysis;
+  const shots = [], portraits = [];
+  const boundaries = [...starts, frameCount];
+  let first = 0;
+  for (const end of boundaries) {
+    const seen = shotFrames(observations, first, end);
+    const clock = shotFrames(times, first, end);
+    const appearances = groupFaceAppearances(seen, clock);
+    // Portrait sampling and person IDs belong to the entire clip.
+    for (const appearance of appearances) {
+      appearance.first += first;
+      portraits.push(appearance);
+    }
+    shots.push({ first, end, seen, clock, appearances });
+    first = end;
+  }
+  const confirmsIdentity = await groupFacePortraits(readPictures, portraits,
+    samples, width, height, signal, times, embed, fps, starts);
+  const result = {
+    detectorVersion: FACE_DETECTION_VERSION, detectorModel: model, fps, frames: frameCount,
+    ...(starts.length && { shotStarts: starts }),
+    appearances: [], observedFaceBoxes: observations.map(row => row.map(face => face.box)),
+  };
+  for (const { first, end, seen, clock, appearances } of shots) {
+    signal.throwIfAborted();
+    // Restore shot-local indices while retaining the portrait evidence keyed by track.
+    for (const appearance of appearances) appearance.first -= first;
+    const source = {
+      startSeconds: input.sourceRange.startSeconds + first / fps,
+      fps, displayWidth: width, displayHeight: height, parallelTracking, clipFrameCount: frameCount,
+    };
+    const recovered = await recoverClipFaceCoverage({
+      appearances, observations: seen, sourceTimes: clock, source, confirmsIdentity,
+    }, track, signal);
+    const independent = independentFaceCoverage(shotFrames(supplemental, first, end), seen, clock);
+    const shot = { ...recovered, fps, frames: end - first,
+      observedFaceBoxes: shotFrames(result.observedFaceBoxes, first, end),
+      ...(independent.length && { independentCoverage: independent }),
+    };
+    const upper = await recoverUpperBodyGaps(shot, clock, seen, source, track, signal);
+    for (const [key, spans] of Object.entries({ ...recovered, independentCoverage: independent, upperBodyGaps: upper })) {
+      if (!spans.length) continue;
+      const output = result[key] ??= [];
+      for (const span of spans) output.push(toClipSpan(span, first));
+    }
+  }
+  matchFaceSubjects(result.appearances, input.analysis.references ?? []);
+  return result;
+}
+module.exports = { analyzeFaceShots };
+  },
   // --- lib/analyze-faces.cjs (embedded verbatim) ---
   "lib/analyze-faces.cjs": function (module, exports, require) {
 "use strict";
-const {
-  normalizeFaceSamples,
-  groupFaceAppearances,
-} = require("./face-appearances.cjs");
-const { groupFacePortraits } = require("./group-face-portraits.cjs");
-const { recoverClipFaceCoverage } = require("./recover-clip-face-coverage.cjs");
-const { independentFaceCoverage } = require("./independent-face-coverage.cjs");
-const { recoverUpperBodyGaps } = require("./recover-upper-body-gaps.cjs");
-const { FACE_DETECTION_VERSION } = require("./clip-face-analysis.cjs");
+const { normalizeFaceSamples } = require("./face-appearances.cjs");
+const { analyzeFaceShots } = require("./analyze-face-shots.cjs");
+
+function* detectionWindows(input) {
+  const { fps, frameCount } = input.analysis;
+  const start = input.sourceRange.startSeconds;
+  const window = Math.max(1, Math.floor(fps * 5));
+  for (let first = 0; first < frameCount; first += window) {
+    const count = Math.min(window, frameCount - first);
+    const range = {
+      startSeconds: Math.max(0, start + (first - 1) / fps),
+      endSeconds: Math.min(
+        input.sourceRange.endSeconds,
+        start + (first + count) / fps,
+      ),
+    };
+    yield { first, count, range };
+  }
+}
 
 // A clip is sampled on the editing frame clock. Detection windows may overlap
-// by a source frame; portrait grouping and motion recovery see one continuous clip.
+// by a source frame. The editing clock owns both observation and shot indices.
 async function analyzeFaces(
   input,
   {
     detect,
+    prepareWindows = (windows) => windows,
     pictureAt,
     embed,
     readPictures = async function* (frames) {
@@ -3861,6 +4130,7 @@ async function analyzeFaces(
     },
     track,
     parallelTracking = false,
+    shotStarts = [],
     progress,
     signal,
   },
@@ -3882,18 +4152,11 @@ async function analyzeFaces(
   let width = 0,
     height = 0,
     model;
-  const window = Math.max(1, Math.floor(fps * 5));
-  for (let first = 0; first < frameCount; first += window) {
+  for await (const { first, count, range, coverage } of prepareWindows(
+    detectionWindows(input),
+  )) {
     signal.throwIfAborted();
-    const count = Math.min(window, frameCount - first);
-    const range = {
-      startSeconds: Math.max(0, start + (first - 1) / fps),
-      endSeconds: Math.min(
-        input.sourceRange.endSeconds,
-        start + (first + count) / fps,
-      ),
-    };
-    const data = await detect(range);
+    const data = await detect(range, coverage);
     if (
       !data.samples.length ||
       (width &&
@@ -3911,8 +4174,15 @@ async function analyzeFaces(
       )
         cursor++;
       const sample = data.samples[cursor];
-      if (Math.abs(sample.sourceTimeSeconds - time) > 1.5 / fps)
-        throw Error("Missing source frame in face analysis");
+      if (Math.abs(sample.sourceTimeSeconds - time) > 1.5 / fps) {
+        // A VFR source keeps its preceding picture on screen until the next
+        // PTS. Only extend a detection between consecutive decoded pictures.
+        const next = data.samples[cursor + 1];
+        const held = Number.isSafeInteger(sample.index) &&
+          next?.index === sample.index + 1 &&
+          sample.sourceTimeSeconds <= time && time < next.sourceTimeSeconds;
+        if (!held) throw Error("Missing source frame in face analysis");
+      }
       samples.push(sample.faces);
       supplemental.push(sample.coverage ?? []);
       times.push(sample.sourceTimeSeconds);
@@ -3920,53 +4190,9 @@ async function analyzeFaces(
     await progress(first + count);
   }
   const observations = normalizeFaceSamples(samples, width, height);
-  const appearances = groupFaceAppearances(observations, times);
-  const confirmsIdentity = await groupFacePortraits(
-    readPictures,
-    appearances,
-    samples,
-    width,
-    height,
-    signal,
-    times,
-    embed,
-  );
-  const source = {
-    startSeconds: start,
-    parallelTracking,
-    fps,
-    displayWidth: width,
-    displayHeight: height,
-  };
-  const recovered = await recoverClipFaceCoverage(
-    { appearances, observations, sourceTimes: times, source, confirmsIdentity },
-    track,
-    signal,
-  );
-  const coverage = independentFaceCoverage(supplemental, observations, times);
-  const analysis = {
-    detectorVersion: FACE_DETECTION_VERSION,
-    detectorModel: model,
-    fps,
-    frames: frameCount,
-    ...recovered,
-    observedFaceBoxes: observations.map((row) => row.map(({ box }) => box)),
-    ...(coverage.length && { independentCoverage: coverage }),
-  };
-  const gaps = await recoverUpperBodyGaps(
-    analysis,
-    times,
-    observations,
-    source,
-    track,
-    signal,
-  );
-  if (gaps.length) analysis.upperBodyGaps = gaps;
-  require("./match-face-subjects.cjs").matchFaceSubjects(
-    analysis.appearances,
-    input.analysis.references ?? [],
-  );
-  return analysis;
+  return analyzeFaceShots(input, {
+    samples, observations, supplemental, times, width, height, model, starts: shotStarts,
+  }, { readPictures, embed, track, parallelTracking, signal });
 }
 module.exports = { analyzeFaces };
   },

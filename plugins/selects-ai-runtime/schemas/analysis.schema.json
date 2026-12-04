@@ -11,6 +11,11 @@
       "type": "integer",
       "minimum": 1
     },
+    "shotStarts": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "integer", "minimum": 1 }
+    },
     "fps": {
       "type": "number",
       "exclusiveMinimum": 0
