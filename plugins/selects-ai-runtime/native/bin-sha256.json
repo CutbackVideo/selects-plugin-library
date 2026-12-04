@@ -2,8 +2,8 @@
   "face_coverage": "fb4f77fc7b09434773ae52f20b73b0fd5829b1241260c781b9b177a02d6509de",
   "selects-csrt": "738dc6c179381cda7a8fc9551fdd2a3c7cbc0959faa099467f76cb76caeda380",
   "selects-csrt.exe": "b69605d841b2af23a1330b4e36d4efa92372cdb7fd246adfe8d4895eaed6e801",
-  "selects-nanotrack": "5358289fa8d60cf7d4f468d918e5a8d75740d6ee25d5f0daab442285d46cc693",
-  "selects-nanotrack.exe": "8f3e193adb039493ff72b689e02247c24388fbaebb19853d1688f89829d8a706",
+  "selects-nanotrack": "671c9336089ffd2959e768453132a19a4ac449ce963e84a9746e6a770a5db45a",
+  "selects-nanotrack.exe": "1bf4e2b0287abc9ee834b021ded803944d4a8479a67dbe6f1dfa197f8df39fa8",
   "nanotrack_backbone_sim.onnx": "530bdd0cd00f19afab79a863e71ba71e3312395a5dc9151af675082bdaaa2fc4",
   "nanotrack_head_sim.onnx": "0d8c0637be849f092cc7236cae02e55c8b9455ebe37ba50601d6115db4247cd9"
 }
