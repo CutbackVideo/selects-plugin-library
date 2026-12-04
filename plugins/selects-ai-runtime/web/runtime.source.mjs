@@ -1,5 +1,6 @@
 import analysis from '../lib/analyze-faces.cjs';
 import portraits from '../lib/portrait-evidence.cjs';
+import facePages from '../lib/face-analysis-pages.cjs';
 import portraitFiles from '../lib/face-portrait-files.cjs';
 import followRegion from '../lib/follow-region.cjs';
 import regionTrack from '../lib/web-region-track.cjs';
@@ -631,6 +632,7 @@ async function runFaceAnalysis(context) {
       }
     });
     await portraitFiles.storeFacePortraits(result.appearances, context.writeOutput, signal);
-    return {files:{analysis:{name:'analysis.json',mediaType:'application/json',json:result}},metrics:{frames:result.frames},diagnostics:{}};
+    const index = await facePages.writeFacePages(result, (hash, bytes) => context.writeOutput('pages/' + hash + '.json', bytes), signal);
+    return {files:{analysis:{name:'analysis.json',mediaType:'application/json',json:index}},metrics:{frames:result.frames},diagnostics:{}};
   } finally { await session.release(); }
 }

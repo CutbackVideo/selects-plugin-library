@@ -47,9 +47,10 @@ async function collectPortraitEvidence(
   for await (const [frame, picture] of readPictures([...requests.keys()])) {
     signal.throwIfAborted();
     if (!picture) continue;
+    const faces = Array.isArray(samples) ? samples[frame] : await samples.at(frame);
     for (const { track, box, rank } of requests.get(frame)) {
       const [x, y] = box;
-      const face = samples[frame].find(
+      const face = faces.find(
         (f) => f.box.xmin / width === x && f.box.ymin / height === y,
       );
       const record = evidence[track];

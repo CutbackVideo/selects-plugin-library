@@ -47,6 +47,8 @@
     "lib/face-sampling.cjs",
     "lib/face-target-graph.cjs",
     "lib/face-track-evidence.cjs",
+    "lib/face-analysis-pages.cjs",
+    "lib/face-detection-pages.cjs",
     "lib/face-portrait-files.cjs",
     "lib/files.cjs",
     "lib/follow-region.cjs",
