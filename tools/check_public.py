@@ -28,8 +28,8 @@ def inspect(name, data):
     # Exact Object Tracker workers. Changing the build requires a new binary review.
     workers = {'plugins/selects-ai-runtime/native/bin/face_coverage': 'fb4f77fc7b09434773ae52f20b73b0fd5829b1241260c781b9b177a02d6509de', 'plugins/selects-ai-runtime/native/bin/selects-csrt': '738dc6c179381cda7a8fc9551fdd2a3c7cbc0959faa099467f76cb76caeda380', 'plugins/selects-ai-runtime/native/bin/selects-csrt.exe': 'b69605d841b2af23a1330b4e36d4efa92372cdb7fd246adfe8d4895eaed6e801'}
     workers['plugins/selects-ai-runtime/web/csrt.wasm'] = 'd4c19b6d526db9fc844c0672486f8a8fff4d0092a348b8d4de42145c21511545'
-    workers['plugins/selects-ai-runtime/native/bin/selects-nanotrack'] = '0873fd1fd623f6feb1c171d4e4dcc25cb3e866f5f7fcb6e622e488c56096223c'
-    workers['plugins/selects-ai-runtime/native/bin/selects-nanotrack.exe'] = '10710cdcca9cac68f35d407d8c2a8c6acafcf7b821e5df6b1325fbd03e754342'
+    workers['plugins/selects-ai-runtime/native/bin/selects-nanotrack'] = 'bb4cb4cf29b5c6c82e4c7ed929512fe8337df0e7c47c4792ebdc12bee720873d'
+    workers['plugins/selects-ai-runtime/native/bin/selects-nanotrack.exe'] = '061bcc7a33c30712e4111375cea8b050bb5be8400091da217c1b970673b5a73e'
     workers['plugins/selects-ai-runtime/models/nanotrack_backbone_sim.onnx'] = '530bdd0cd00f19afab79a863e71ba71e3312395a5dc9151af675082bdaaa2fc4'
     workers['plugins/selects-ai-runtime/models/nanotrack_head_sim.onnx'] = '0d8c0637be849f092cc7236cae02e55c8b9455ebe37ba50601d6115db4247cd9'
     if name in workers:
