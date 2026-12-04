@@ -4343,6 +4343,34 @@ function portraitFrame(rgb, width, height, encode) {
 }
 module.exports = { portraitFrame };
   },
+  // --- lib/face-portrait-files.cjs (embedded verbatim) ---
+  "lib/face-portrait-files.cjs": function (module, exports, require) {
+'use strict';
+
+// Publish the same crop used for grouping, once per distinct image in this job.
+async function storeFacePortraits(appearances, write, signal) {
+  const stored = new Map();
+  for (const appearance of appearances) {
+    const image = appearance.portrait;
+    if (!image) continue;
+    signal.throwIfAborted();
+    let id = stored.get(image);
+    if (!id) {
+      const match = /^data:image\/(png|jpeg);base64,([A-Za-z0-9+/]+=*)$/.exec(image);
+      if (!match) throw new Error('Invalid generated face portrait');
+      const bytes = Uint8Array.from(atob(match[2]), char => char.charCodeAt(0));
+      const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+      id = Array.from(hash, byte => byte.toString(16).padStart(2, '0')).join('')
+        + (match[1] === 'png' ? '.png' : '.jpg');
+      await write('portraits/' + id, bytes);
+      stored.set(image, id);
+    }
+    appearance.portraitId = id;
+    delete appearance.portrait;
+  }
+}
+module.exports = { storeFacePortraits };
+  },
   // --- lib/region-appearance.cjs (embedded verbatim) ---
   "lib/region-appearance.cjs": function (module, exports, require) {
 exports.referencePatch = referencePatch;
@@ -5817,6 +5845,7 @@ function requireShared(id) {
 }
 const analysis = requireShared("lib/analyze-faces.cjs");
 const portraits = requireShared("lib/portrait-evidence.cjs");
+const portraitFiles = requireShared("lib/face-portrait-files.cjs");
 const followRegion = requireShared("lib/follow-region.cjs");
 const regionTrack = requireShared("lib/web-region-track.cjs");
 // Web runtime contract v1 for selects-ai-runtime: faces.detect,
@@ -5854,7 +5883,7 @@ const regionTrack = requireShared("lib/web-region-track.cjs");
 //                   ({ path, size, sha256 })
 //   download(pin)   resolves verified bytes for { url, size, sha256 }
 //   importModule(bytes)  imports verified JavaScript module bytes
-//   writeOutput(relativePath, bytes)  person.matte only: stores one job output file
+//   writeOutput(relativePath, bytes)  stores one private job output file
 //   emitProgress({ step, completed?, total? }), signal
 // and receives { files: { <detections|manifest>: { name, mediaType, json } }, metrics, diagnostics }.
 const yunetDecode = requireShared("lib/yunet-decode.cjs");
@@ -6446,6 +6475,7 @@ async function runFaceAnalysis(context) {
         } catch(error){signal.throwIfAborted();return null;}
       }
     });
+    await portraitFiles.storeFacePortraits(result.appearances, context.writeOutput, signal);
     return {files:{analysis:{name:'analysis.json',mediaType:'application/json',json:result}},metrics:{frames:result.frames},diagnostics:{}};
   } finally { await session.release(); }
 }

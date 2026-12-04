@@ -62,6 +62,11 @@ async function main() {
     const document = following ? await require('./tasks/regions-follow.cjs').follow(request.input,config.tools.ffmpeg,controller.signal) : analyzing ? await require('./tasks/faces-analyze.cjs').analyze(request,config,outputDir,controller.signal,emitProgress) : await require('./tasks/regions-track.cjs').trackRegion(request.input, config.tools.ffmpeg, controller.signal,
       completed => emitProgress({ step: request.task, completed, total: request.input.tracking.frameCount }));
     const key = following ? 'follow' : analyzing ? 'analysis' : 'track';
+    if (analyzing) {
+      await fs.mkdir(path.join(outputDir, 'portraits'));
+      await require('./lib/face-portrait-files.cjs').storeFacePortraits(document.appearances,
+        (file, bytes) => fs.writeFile(path.join(outputDir, file), bytes, { flag: 'wx' }), controller.signal);
+    }
     const filename = key + '.json';
     await fs.writeFile(path.join(outputDir,filename), JSON.stringify(document), {flag:'wx'});
     const summary = { contractVersion: 1, task: request.task, status: 'succeeded', files: { [key]: filename }, metrics: { frames: following ? request.input.follow.frameCount : analyzing ? document.frames : document.offsets.length / 4 }, diagnostics: {} };
