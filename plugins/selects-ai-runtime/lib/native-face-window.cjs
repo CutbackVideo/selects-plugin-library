@@ -111,7 +111,7 @@ function adaptiveSamples(detect, display, cutBetween) {
     const crossesCut = previous && cutBetween(previous.time, sourceTimeSeconds);
     // At most five interior RGB pictures, including on irregular source clocks.
     if (previous && !terminal && !crossesCut && interior.length < 5 &&
-        sourceTimeSeconds - previous.time < 0.124) {
+        sourceTimeSeconds - previous.time < 0.155) {
       interior.push(picture);
       return;
     }
