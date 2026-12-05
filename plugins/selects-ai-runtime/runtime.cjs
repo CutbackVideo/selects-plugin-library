@@ -68,7 +68,7 @@ async function main() {
         (file, bytes) => fs.writeFile(path.join(outputDir, file), bytes, { flag: 'wx' }), controller.signal);
       await fs.mkdir(path.join(outputDir, 'pages'));
       document = await require('./lib/face-analysis-pages.cjs').writeFacePages(document,
-        (hash, bytes) => fs.writeFile(path.join(outputDir, 'pages', hash + '.json'), bytes, {flag:'wx',signal:controller.signal}), controller.signal);
+        (file, bytes) => fs.writeFile(path.join(outputDir, file), bytes, {flag:'wx',signal:controller.signal}), controller.signal);
     }
     const filename = key + '.json';
     await fs.writeFile(path.join(outputDir,filename), JSON.stringify(document), {flag:'wx'});

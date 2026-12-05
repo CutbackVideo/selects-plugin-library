@@ -56,7 +56,10 @@ async function writeFacePages(doc, write, signal) {
     const bytes = encoder.encode("[" + lines.join(",") + "]");
     const id = await facePageDigest(bytes);
     if (!written.has(id)) {
-      await write(id, bytes);
+      const compressed = new Blob([bytes]).stream().pipeThrough(new CompressionStream("gzip"));
+      const packed = new Uint8Array(await new Response(compressed).arrayBuffer());
+      signal.throwIfAborted();
+      await write("pages/" + id + ".json.gz", packed);
       written.add(id);
     }
     pages.push(id);
@@ -73,7 +76,7 @@ async function writeFacePages(doc, write, signal) {
   }
   if (lines.length) await flush();
   signal.throwIfAborted();
-  return { format: "selects-face-pages-1", header, columns, pages };
+  return { format: "selects-face-pages-1+gzip", header, columns, pages };
 }
 
 module.exports = { writeFacePages };

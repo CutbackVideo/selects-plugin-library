@@ -224,6 +224,12 @@ time. A fresh analysis request can still reuse metadata and installed models.
 No source paths, pixels, audio, transcripts or model outputs are added to these
 measurements. This instrumentation does not change sampling or inference settings.
 
+The `faces.analyze` result index declares `selects-face-pages-1+gzip`.
+Each ordered page hash addresses `pages/<sha256>.json.gz`. The digest covers
+the original UTF-8 JSON bytes. A reader inflates at most 256 KiB per page,
+verifies its digest, and consumes its records before opening the next page.
+Saved `selects-face-pages-1` job results use `pages/<sha256>.json`.
+
 For `faces.analyze`, `analysis.json` references face card thumbnails through
 `appearances[].portraitId` when a crop is available. The corresponding job-local
 file is `portraits/<sha256>.png` (desktop) or `portraits/<sha256>.jpg` (web).

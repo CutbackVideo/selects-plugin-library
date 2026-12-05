@@ -632,7 +632,7 @@ async function runFaceAnalysis(context) {
       }
     });
     await portraitFiles.storeFacePortraits(result.appearances, context.writeOutput, signal);
-    const index = await facePages.writeFacePages(result, (hash, bytes) => context.writeOutput('pages/' + hash + '.json', bytes), signal);
+    const index = await facePages.writeFacePages(result, (file, bytes) => context.writeOutput(file, bytes), signal);
     return {files:{analysis:{name:'analysis.json',mediaType:'application/json',json:index}},metrics:{frames:result.frames},diagnostics:{}};
   } finally { await session.release(); }
 }

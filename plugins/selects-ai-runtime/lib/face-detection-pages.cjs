@@ -1,16 +1,25 @@
 "use strict";
 const fs = require("node:fs/promises");
 const path = require("node:path");
+const { promisify } = require("node:util");
+const zlib = require("node:zlib");
+const gzip = promisify(zlib.gzip);
+const gunzip = promisify(zlib.gunzip);
 const {normalizeFaceSamples} = require("./face-appearances.cjs");
 
 // Detection, portrait sampling and motion recovery run in different passes.
 // Replay the same five-second pages in each pass without resetting identities.
 function faceDetectionPages(directory, windowFrames, signal) {
   let cached = -1, data;
-  const file = index => path.join(directory, "landmarks-" + index + ".json");
+  const sizes = [];
+  const file = index => path.join(directory, "landmarks-" + index + ".json.gz");
   async function load(index) {
     if (index !== cached) {
-      data = JSON.parse(await fs.readFile(file(index), { encoding: "utf8", signal }));
+      const packed = await fs.readFile(file(index), { signal });
+      const bytes = await gunzip(packed, { maxOutputLength: sizes[index] });
+      signal.throwIfAborted();
+      if (bytes.length !== sizes[index]) throw Error("Incomplete face detection page");
+      data = JSON.parse(bytes.toString("utf8"));
       cached = index;
     }
     return data;
@@ -18,7 +27,12 @@ function faceDetectionPages(directory, windowFrames, signal) {
   return {
     async write(first, faces, coverage) {
       signal.throwIfAborted();
-      await fs.writeFile(file(first / windowFrames), JSON.stringify({faces,coverage}), { flag: "wx", signal });
+      const index = first / windowFrames;
+      const bytes = Buffer.from(JSON.stringify({faces, coverage}));
+      // These private five-second pages are created once and replayed several times.
+      const packed = await gzip(bytes, { level: 3 });
+      await fs.writeFile(file(index), packed, { flag: "wx", signal });
+      sizes[index] = bytes.length;
     },
     async at(frame) {
       return (await load(Math.floor(frame / windowFrames))).faces[frame % windowFrames];
