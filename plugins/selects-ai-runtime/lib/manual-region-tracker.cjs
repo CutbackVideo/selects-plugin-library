@@ -1,5 +1,6 @@
 "use strict";
 const { createInterface } = require("node:readline");
+const { manualShotContinuity } = require("./manual-shot-continuity.cjs");
 const { regionAppearanceGuard } = require("./region-reacquisition.cjs");
 
 async function* images(chunks, size) {
@@ -21,16 +22,31 @@ async function* images(chunks, size) {
   if (filled) throw Error("Incomplete tracking frame");
 }
 
-function grayscale(bgr, width, height, w, h, gray) {
+function colorBin(b, g, r) {
+  const peak = Math.max(r, g, b),
+    chroma = peak - Math.min(r, g, b);
+  if (chroma < 20 || chroma < peak * 0.2)
+    return 6 + Math.min(2, Math.floor(peak / 86));
+  const hue =
+    peak === r
+      ? (g - b) / chroma
+      : peak === g
+        ? 2 + (b - r) / chroma
+        : 4 + (r - g) / chroma;
+  return (Math.round(hue) + 6) % 6;
+}
+
+function appearanceImage(bgr, width, height, w, h, gray, colors) {
   for (let y = 0; y < h; y++) {
     const row = Math.floor(((y + 0.5) * height) / h) * width;
     for (let x = 0; x < w; x++) {
       const at = (row + Math.floor(((x + 0.5) * width) / w)) * 3;
+      colors[y * w + x] = colorBin(bgr[at], bgr[at + 1], bgr[at + 2]);
       gray[y * w + x] =
         (bgr[at] * 29 + bgr[at + 1] * 150 + bgr[at + 2] * 77 + 128) >>> 8;
     }
   }
-  return { w, h, gray };
+  return { w, h, gray, colors };
 }
 
 // Consume one decoded stream. When the selected texture reappears, restart the
@@ -56,7 +72,8 @@ async function trackManualRegion(
   );
   const w = Math.max(1, Math.round(width * scale)),
     h = Math.max(1, Math.round(height * scale)),
-    gray = new Uint8Array(w * h);
+    gray = new Uint8Array(w * h),
+    colors = new Uint8Array(w * h);
   const offsets = [],
     uncertain = [];
   let worker,
@@ -103,17 +120,21 @@ async function trackManualRegion(
     const [x, y, w, h] = raw;
     return [x / width, y / height, (x + w) / width, (y + h) / height];
   }
+  const sameShot = manualShotContinuity();
   try {
     start(seed);
     for await (const bytes of images(chunks, width * height * 3)) {
       signal.throwIfAborted();
       if (i >= r.frameCount) throw Error("Unexpected tracking frame");
       const proposal = await sample(bytes);
-      const image = grayscale(bytes, width, height, w, h, gray);
+      const image = appearanceImage(bytes, width, height, w, h, gray, colors);
+      const continuous = sameShot(bytes, width, height);
       let box = proposal;
       if (!i) {
         box = seed;
         guard = regionAppearanceGuard(image, seed);
+      } else if (!continuous) {
+        box = undefined;
       } else if (guard) {
         box = guard(image, proposal);
         if (box && box !== proposal) {

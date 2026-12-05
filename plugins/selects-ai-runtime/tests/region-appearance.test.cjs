@@ -56,3 +56,43 @@ test("damps alternating center noise and follows steady motion without lag", asy
       rect.map((value, i) => value + (i % 2 ? -delta : delta) / 128));
   }
 });
+
+test("manual sampling keeps the seed and final frame across reverse decode windows", () => {
+  const { countSamples } = require("../lib/manual-tracking-samples.cjs");
+  for (let total = 1; total <= 25; total++) {
+    for (let stride = 1; stride <= 6; stride++) {
+      const expected = Array.from({ length: total }, (_, frame) => frame)
+        .filter(frame => frame % stride === 0 || frame === total - 1);
+      for (let first = 0; first < total; first++) {
+        for (let count = 1; count <= total - first; count++) {
+          assert.equal(countSamples(first, count, total, stride),
+            expected.filter(frame => first <= frame && frame < first + count).length);
+        }
+      }
+    }
+  }
+});
+
+test("manual tracking interpolates uneven endpoints and keeps uncertain spans hidden", () => {
+  const { expandSamples } = require("../lib/manual-tracking-samples.cjs");
+  const sample = uncertain => ({ offsets: [0, 3, 6, 8].flatMap(x => [x, x, 0, 0]), uncertain });
+  const centers = t => t.offsets.filter((_, i) => i % 4 === 0);
+  const full = expandSamples(sample([]), 9, 3);
+  assert.deepEqual(centers(full), [0, 1, 2, 3, 4, 5, 6, 7, 8]);
+  assert.deepEqual(expandSamples(sample([1]), 9, 3).uncertain, [1, 2, 3, 4, 5]);
+  const missingTail = expandSamples(sample([3]), 9, 3);
+  assert.deepEqual(missingTail.uncertain, [7, 8]);
+  assert.deepEqual(missingTail.lost, [7]);
+  assert.deepEqual(centers(expandSamples(sample([2]), 9, 3)), [0, 1, 2, 3, 0, 0, 0, 0, 8]);
+});
+
+test("a local occlusion preserves the scene and a return can resume verification", () => {
+  const { manualShotContinuity } = require("../lib/manual-shot-continuity.cjs");
+  const original = Buffer.alloc(64 * 36 * 3, 48);
+  const covered = Buffer.from(original);
+  for (let row = 9; row < 21; row++) covered.fill(180, (row * 64 + 18) * 3, (row * 64 + 32) * 3);
+  const other = Buffer.alloc(original.length, 212);
+  const check = manualShotContinuity();
+  assert.deepEqual([original, covered, original, other, other, original]
+    .map(image => check(image, 64, 36)), [true, true, true, false, false, true]);
+});
