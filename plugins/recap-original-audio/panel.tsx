@@ -216,7 +216,7 @@ async function authorRecap(selects, cfg, planCuts, listFiles) {
   }
   const controls=await place({id:ending.resourceId},end,finalFrame,undefined,true);
   await draft.applyEffectPreset({clip:await fresh(controls),presetId:'effects-chroma-key',
-    parameters:{keyColor:'#ff00ff',tolerance:0.12,softness:0.18,spill:0.25}});
+    parameters:{keyColor:'#ff00ff',tolerance:0.40,softness:0.14,spill:0}});
   const meta = await draft.meta();
   if (meta.durationFrames !== finalFrame) throw Error('The finished Draft does not include the complete Dots ending.');
   const saved = await draft.commitAll('Create Instagram beat-synced recap');
