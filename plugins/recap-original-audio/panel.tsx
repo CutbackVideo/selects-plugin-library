@@ -147,10 +147,11 @@ async function authorRecap(selects, cfg, planCuts) {
   };
   const frameSize = (media,w,h) => Math.max(w/media.width,h/media.height);
   const fit = media => Math.min(1080/media.width,1920/media.height);
+  const grade = async id => draft.applyEffectPreset({clip:await fresh(id),presetId:'look-bold',parameters:{amount:75}});
   const cover = async (id,media,zoom) => {
     const scale = zoom*frameSize(media,1080,1920)/fit(media);
     if (scale>1.001) await draft.setClipTransform({clip:await fresh(id),scale:{x:scale,y:scale}});
-    await draft.applyEffectPreset({clip:await fresh(id),presetId:'look-bold',parameters:{amount:75}});
+    await grade(id);
   };
   for (const shot of plan) {
     const media=album.find(item=>item.id===shot.id);
@@ -180,6 +181,7 @@ async function authorRecap(selects, cfg, planCuts) {
     await draft.applyEffectPreset({clip:await fresh(id),presetId:'effects-mask',parameters:{
       shape:'rectangle',x:0,y:0,width:width/fill/media.width*1080,height:height/fill/media.height*1920,
       rotation:0,roundness:0,feather:0,inverse:false}});
+    await grade(id);
   }
   await draft.addMotionGraphic({label:'Recap · spoken word cutouts',tsxCode:cfg.introProgram,
     parameters:{year:2026},editableParameters:[{key:'year',label:'Year',type:'number',defaultValue:2026,min:1000,max:9999,step:1}],
