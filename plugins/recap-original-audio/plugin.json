@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "recap-original-audio",
+  "version": "0.1.0",
+  "name": "2026 Recap · Original Audio",
+  "summary": "Cut a vertical photo recap to the original Instagram audio by northernelg. Add that audio at zero in Instagram.",
+  "status": "experimental",
+  "entrypoint": "SKILL.md",
+  "installation": "INSTALL.md",
+  "files": ["SKILL.md", "INSTALL.md", "panel.tsx"],
+  "compatibility": {"platforms": ["macOS arm64", "Windows x64"], "selects": "Requires the Selects image and template Draft APIs."},
+  "collection": "visual-highlights",
+  "usesCredits": false,
+  "inputs": [
+    {"id":"photos","label":"Photos","hint":"Add photos in album order. Smaller albums hold each moment for more beats.","accepts":["image"],"min":1,"max":300,"query":"memorable photos"},
+    {"id":"opening","label":"Opening video (optional)","hint":"Choose a favorite video at least five seconds long, or use the first photo.","accepts":["video"],"min":0,"max":1,"minSeconds":5,"query":"an opening shot"}
+  ]
+}
