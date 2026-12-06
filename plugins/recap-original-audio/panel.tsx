@@ -55,6 +55,12 @@ async function authorRecap(selects, cfg, planCuts) {
   const plan = planCuts(cfg.photos, cfg.opening);
   const end = plan[plan.length - 1].end;
   await draft.insertGap({seconds:end/fps});
+  const placedClip = async shot => {
+    const clips = await draft.clips({trackScope:'all'});
+    const clip = clips.find(c => c.resourceId === shot.id && c.startFrame === shot.start && c.endFrame === shot.end);
+    if (!clip) throw Error('The source could not cover its beat interval.');
+    return clip;
+  };
   for (const shot of plan) {
     const resource = inventory.find(r => r.resourceId === shot.id);
     const media = files.find(r => r.resourceId === shot.id);
@@ -63,14 +69,11 @@ async function authorRecap(selects, cfg, planCuts) {
     if (resource.type !== 'Image' && !(shot.id === cfg.opening && resource.type === 'Video')) throw Error('Choose photos for the montage and an optional video for the opening.');
     const over = await draft.rangeAtFrames(shot.start,shot.end);
     await draft.overlayResource({resource:project.resource(shot.id), over, withSound:false});
-    const clips = await draft.clips({trackScope:'all'});
-    const clip = clips.find(c => c.resourceId === shot.id && c.startFrame === shot.start && c.endFrame === shot.end);
-    if (!clip) throw Error('The source could not cover its beat interval.');
     const fit = Math.min(1080/size.width,1920/size.height);
     const cover = shot.zoom * Math.max(1080/size.width,1920/size.height)/fit;
-    if (cover > 1.001) await draft.setClipTransform({clip,scale:{x:cover,y:cover}});
+    if (cover > 1.001) await draft.setClipTransform({clip:await placedClip(shot),scale:{x:cover,y:cover}});
     await draft.applyEffectPreset({
-      clip,
+      clip: await placedClip(shot),
       presetId: 'look-bold',
       parameters: {amount: 75},
     });
