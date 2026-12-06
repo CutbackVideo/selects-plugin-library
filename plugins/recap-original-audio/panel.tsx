@@ -133,14 +133,14 @@ async function authorRecap(selects, cfg, planCuts) {
     });
   }
   const openingEnd = plan[0].end;
-  const introFields = [
-    {key:'lead',label:'Opening line',type:'text',defaultValue:'And with that,'},
-    {key:'year',label:'Year',type:'number',defaultValue:2026,min:1000,max:9999,step:1},
-    {key:'closing',label:'Closing line',type:'text',defaultValue:'comes to a close.'},
-    {key:'position',label:'Vertical position (%)',type:'number',defaultValue:32,min:18,max:78,step:1},
-  ];
+  const intro = {lead:'And with that,',year:2026,closing:'comes to a close.',position:32};
   await draft.addMotionGraphic({label:'Recap intro · Year in ink',tsxCode:cfg.introProgram,
-    editableParameters:introFields,parameters:Object.fromEntries(introFields.map(field=>[field.key,field.defaultValue])),
+    parameters:intro,editableParameters:[
+      {key:'lead',label:'Opening line',type:'text',defaultValue:intro.lead},
+      {key:'year',label:'Year',type:'number',defaultValue:intro.year,min:1000,max:9999,step:1},
+      {key:'closing',label:'Closing line',type:'text',defaultValue:intro.closing},
+      {key:'position',label:'Vertical position (%)',type:'number',defaultValue:intro.position,min:18,max:78,step:1},
+    ],
     within:await draft.rangeAtFrames(0,openingEnd)});
   await draft.addMotionGraphic({label:'Recap title',tsxCode:cfg.titleProgram,
     parameters:{title:cfg.title},editableParameters:[{key:'title',label:'Title',type:'text',defaultValue:cfg.title}],
