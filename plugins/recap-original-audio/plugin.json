@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "recap-original-audio",
-  "version": "0.3.10-dots.2",
+  "version": "0.3.10-dots.3",
   "name": "2026 Recap · Original Audio",
   "summary": "Create a vertical photo recap and export it with the original audio by northernelg.",
   "status": "experimental",
