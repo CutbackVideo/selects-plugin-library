@@ -101,14 +101,16 @@ async function sourceFiles(project) {
   return files;
 }
 
-async function registerSoundtrack(selects,projectId,listFiles) {
+async function registerBundledMedia(selects,projectId,listFiles) {
   const project=selects.project(projectId);
   const home=(await selects.files.environment()).homedir.split(String.fromCharCode(92)).join('/');
-  const path=home+'/.selects/skills/recap-original-audio/assets/music/2026-recap-original.m4a';
-  if (!(await listFiles(project)).some(file=>file.path===path)) {
-    await project.importFiles({paths:[path]});
-  }
-  return path;
+  const assets=home+'/.selects/skills/recap-original-audio/assets/';
+  const soundtrackPath=assets+'music/2026-recap-original.m4a';
+  const endingPath=assets+'ending/share-to-pickle-ivory.mp4';
+  const files=await listFiles(project);
+  const paths=[soundtrackPath,endingPath].filter(path=>!files.some(file=>file.path===path));
+  if (paths.length) await project.importFiles({paths});
+  return {soundtrackPath,endingPath};
 }
 
 async function authorRecap(selects, cfg, planCuts, listFiles) {
@@ -117,6 +119,8 @@ async function authorRecap(selects, cfg, planCuts, listFiles) {
   const files = await listFiles(project);
   const soundtrack=files.find(file=>file.type==='audio' && file.path===cfg.soundtrackPath);
   if (!soundtrack) throw Error('Could not open the bundled 2026 Recap soundtrack.');
+  const ending=files.find(file=>file.path===cfg.endingPath);
+  if (!(ending?.durationSeconds>0)) throw Error('Could not open the bundled Pickle ending.');
   const album = Array.from(new Set(cfg.ids)).map(id => {
     const resource=inventory.find(r=>r.resourceId===id);
     const file=files.find(f=>f.resourceId===id);
@@ -136,7 +140,8 @@ async function authorRecap(selects, cfg, planCuts, listFiles) {
   if (fps !== 60) throw Error('The recap requires a 60 fps sequence to preserve its cut frames.');
   const openingEnd = plan[0].end;
   const end = plan[plan.length-1].end;
-  await draft.insertGap({seconds:end/fps});
+  const finalFrame=end+Math.round(ending.durationSeconds*fps);
+  await draft.insertGap({seconds:finalFrame/fps});
   await draft.fillResource({resource:project.resource(soundtrack.resourceId),only:'sound',over:await draft.rangeAtFrames(0,end)});
   const fresh = async id => {
     const clips = await draft.clips({trackScope:'all'});
@@ -148,10 +153,10 @@ async function authorRecap(selects, cfg, planCuts, listFiles) {
     if (!media.video || media.length*fps>=frames) return undefined;
     return {numerator:Math.max(1,Math.floor(media.length*fps)-1),denominator:frames};
   };
-  const place = async (media,start,stop,speed) => {
+  const place = async (media,start,stop,speed,withSound=false) => {
     const previous = new Set((await draft.clips({trackScope:'all'})).map(c=>c.clipId));
     await draft.overlayResource({resource:project.resource(media.id),over:await draft.rangeAtFrames(start,stop),
-      withSound:false,...(speed ? {playbackSpeed:speed} : {})});
+      withSound,...(speed ? {playbackSpeed:speed} : {})});
     const clip = (await draft.clips({trackScope:'all'})).find(c=>!previous.has(c.clipId)&&c.resourceId===media.id&&c.startFrame===start&&c.endFrame===stop);
     if (!clip) throw Error('The source could not cover its beat interval.');
     return clip.clipId;
@@ -202,11 +207,12 @@ async function authorRecap(selects, cfg, planCuts, listFiles) {
   await draft.addMotionGraphic({label:'Recap title',tsxCode:cfg.titleProgram,
     parameters:{title:cfg.title},editableParameters:[{key:'title',label:'Title',type:'text',defaultValue:cfg.title}],
     within:await draft.rangeAtFrames(openingEnd,end)});
+  await place({id:ending.resourceId},end,finalFrame,undefined,true);
   const meta = await draft.meta();
-  if (meta.durationFrames !== end) throw Error('The finished Draft does not match the original audio length.');
+  if (meta.durationFrames !== finalFrame) throw Error('The finished Draft does not include the complete Pickle ending.');
   const saved = await draft.commitAll('Create Instagram beat-synced recap');
   if (!saved.createdDraftId) throw Error('The saved Draft has no ID.');
-  return {draftId:saved.createdDraftId, fps, frames:end, shots:plan.length};
+  return {draftId:saved.createdDraftId, fps, frames:finalFrame, shots:plan.length};
 }
 
 export default function Panel({sdk,context}) {
@@ -218,9 +224,9 @@ export default function Panel({sdk,context}) {
     const apply = async () => {
       const projectId = context.projectId;
       const picked = (run.inputs?.album || []).map(p=>p.resourceId);
-      const audio=await sdk.runScript({summary:'Open the bundled Recap soundtrack',allowCommit:true,timeoutSeconds:120,
-        script:'return await ('+registerSoundtrack.toString()+')(selects,'+JSON.stringify(projectId)+','+sourceFiles.toString()+');'});
-      if (typeof audio?.result!=='string') throw Error(audio?.error?.message || 'Could not import the Recap soundtrack.');
+      const media=await sdk.runScript({summary:'Open the Recap soundtrack and Pickle ending',allowCommit:true,timeoutSeconds:120,
+        script:'return await ('+registerBundledMedia.toString()+')(selects,'+JSON.stringify(projectId)+','+sourceFiles.toString()+');'});
+      if (!media?.result?.soundtrackPath || !media.result.endingPath) throw Error(media?.error?.message || 'Could not import the bundled Recap media.');
       const items = await sdk.call('listProjectResources',projectId);
       const lookup = id => {
         const index = items.findIndex(r => r.resourceId === id);
@@ -228,7 +234,7 @@ export default function Panel({sdk,context}) {
         return {index,name:items[index].name,type:items[index].type};
       };
       const album = picked.map(lookup);
-      const script = 'const cfg='+JSON.stringify({projectId,album,soundtrackPath:audio.result,title:'2026 recap audio is here 🤍',introProgram,titleProgram})+';'+
+      const script = 'const cfg='+JSON.stringify({projectId,album,...media.result,title:'2026 recap audio is here 🤍',introProgram,titleProgram})+';'+
         'const rows=await selects.project(cfg.projectId).resources();'+
         'const resolve=p=>{const r=rows[p.index];if(!r||r.name!==p.name||r.type!==p.type)throw Error("The project selection changed.");return r.resourceId;};'+
         'return await ('+authorRecap.toString()+')(selects,{...cfg,ids:cfg.album.map(resolve)},'+makePlan.toString()+','+sourceFiles.toString()+');';
