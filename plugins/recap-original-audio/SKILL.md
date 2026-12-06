@@ -8,8 +8,8 @@ Open Video templates, choose Recreate and select a photo album. Videos can accom
 
 Every photo and the optional opening video use the editable Bold filter at 75% intensity.
 
-The opening uses the selected album as live footage inside bold letterforms. AND, WITH, THAT and the complete year appear on the original narration. During the closing phrase, each window switches to its matching region of the opening shot while the letters hold their shape. Once the entire wordmark shows one continuous shot, the black matte fades away. The smaller montage title begins on the first photo cut.
+The opening uses the selected album as live footage inside bold letterforms. AND, WITH and THAT appear on the narration. Each year digit lands in its own position as the narrator speaks the year. During the closing phrase, each window switches to its matching region of the opening shot while the letters hold their shape. Once the entire wordmark shows one continuous shot, the black matte fades away. The smaller montage title begins on the first photo cut.
 
 The timing map is anchored to the beginning of the original sound on https://www.instagram.com/reel/DfxL_y9xE3c/. The opening ends at frame 294 of the 60 fps reference. Thirty-two montage shots lead into the ending at frame 1255. The picture ends at frame 1402. The template creates a 60 fps Draft so each original cut lands on its measured frame.
 
-Export the silent video. In Instagram, select the reel's original audio, “2026 recap by @northernelg”, keep its audio trim at the beginning and place the exported video at time zero.
+Export the Draft directly. Its audio track includes the original narration and music from frame zero through the last picture.

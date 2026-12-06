@@ -42,14 +42,24 @@ export default function WordMatte({data}) {
     {text:'AND',frame:23,x:66,y:652,width:377,size:237},
     {text:'WITH',frame:33,x:495,y:652,width:523,size:237},
     {text:'THAT,',frame:50,x:60,y:929,width:956,size:330},
-    {text:String(data.year),frame:87,x:49,y:1343,width:981,size:488},
   ];
   const visible = words.filter(word=>frame>=word.frame);
+  const year=String(data.year);
+  const yearCues=[87,101,129,148]; // two / thousand / twenty / six
   return <svg viewBox="0 0 1080 1920" width="100%" height="100%" style={{display:'block',opacity}}>
     <defs>
       <g id="recap-letters" fontFamily='"Arial Black","Helvetica Neue",Arial,sans-serif' fontWeight="900">
         {visible.map(word=><text key={word.frame} x={word.x} y={word.y}
           fontSize={word.size} textLength={word.width} lengthAdjust="spacingAndGlyphs">{word.text}</text>)}
+        {yearCues.map((cue,i)=>{
+          if(frame<cue) return null;
+          const x=168+i*248;
+          const remaining=Math.pow(1-Math.min(1,(frame-cue)/11),3);
+          const scale=1+.14*remaining;
+          return <g key={cue} transform={'translate('+x+' '+(1190+28*remaining)+') scale('+scale+') translate('+(-x)+' -1190)'}>
+            <text x={x} y="1390" textAnchor="middle" fontSize="540" textLength="237" lengthAdjust="spacingAndGlyphs">{year[i]}</text>
+          </g>;
+        })}
       </g>
       <mask id="recap-cutouts" maskUnits="userSpaceOnUse" x="0" y="0" width="1080" height="1920">
         <rect width="1080" height="1920" fill="white"/>
@@ -64,15 +74,13 @@ export default function WordMatte({data}) {
 const titleProgram = `import React from 'react';import {useVideoConfig} from 'remotion';
 export default function Title({data}){const {width}=useVideoConfig();return <div style={{position:'absolute',inset:0,display:'flex',alignItems:'center',justifyContent:'center',color:'white',fontFamily:'Arial, sans-serif',fontWeight:700,fontSize:width*.0305,textShadow:'0 1px 3px #0005'}}>{data.title}</div>}`;
 
-async function authorRecap(selects, cfg, planCuts) {
-  const project = selects.project(cfg.projectId);
-  const inventory = await project.resources();
+async function sourceFiles(project) {
   const tree = await project.sourceFiles();
   const files = [];
   const visit = nodes => {
     for (const node of nodes) {
       if (node.type === 'dir') visit(node.children);
-      else if (cfg.ids.includes(node.resourceId)) files.push(node);
+      else files.push({...node,path:node.path?.split(String.fromCharCode(92)).join('/')});
     }
   };
   if ('fileTree' in tree) visit(tree.fileTree);
@@ -80,6 +88,25 @@ async function authorRecap(selects, cfg, planCuts) {
     const page = await project.sourceFiles({folder:folder.name});
     if ('fileTree' in page) visit(page.fileTree);
   }
+  return files;
+}
+
+async function registerSoundtrack(selects,projectId,listFiles) {
+  const project=selects.project(projectId);
+  const home=(await selects.files.environment()).homedir.split(String.fromCharCode(92)).join('/');
+  const path=home+'/.selects/skills/recap-original-audio/assets/music/2026-recap-original.m4a';
+  if (!(await listFiles(project)).some(file=>file.path===path)) {
+    await project.importFiles({paths:[path]});
+  }
+  return path;
+}
+
+async function authorRecap(selects, cfg, planCuts, listFiles) {
+  const project = selects.project(cfg.projectId);
+  const inventory = await project.resources();
+  const files = await listFiles(project);
+  const soundtrack=files.find(file=>file.type==='audio' && file.path===cfg.soundtrackPath);
+  if (!soundtrack) throw Error('Could not open the bundled 2026 Recap soundtrack.');
   const album = Array.from(new Set(cfg.ids)).map(id => {
     const resource=inventory.find(r=>r.resourceId===id);
     const file=files.find(f=>f.resourceId===id);
@@ -100,6 +127,7 @@ async function authorRecap(selects, cfg, planCuts) {
   const openingEnd = plan[0].end;
   const end = plan[plan.length-1].end;
   await draft.insertGap({seconds:end/fps});
+  await draft.fillResource({resource:project.resource(soundtrack.resourceId),only:'sound',over:await draft.rangeAtFrames(0,end)});
   const fresh = async id => {
     const clips = await draft.clips({trackScope:'all'});
     const clip = clips.find(c=>c.clipId===id);
@@ -187,10 +215,13 @@ export default function Panel({sdk,context}) {
         return {index,name:items[index].name,type:items[index].type};
       };
       const album = picked.map(lookup);
-      const script = 'const cfg='+JSON.stringify({projectId,album,title:'my 2026 recap ♡',introProgram,titleProgram})+';'+
+      const audio=await sdk.runScript({summary:'Open the bundled Recap soundtrack',allowCommit:true,timeoutSeconds:120,
+        script:'return await ('+registerSoundtrack.toString()+')(selects,'+JSON.stringify(projectId)+','+sourceFiles.toString()+');'});
+      if (typeof audio?.result!=='string') throw Error(audio?.error?.message || 'Could not import the Recap soundtrack.');
+      const script = 'const cfg='+JSON.stringify({projectId,album,soundtrackPath:audio.result,title:'my 2026 recap ♡',introProgram,titleProgram})+';'+
         'const rows=await selects.project(cfg.projectId).resources();'+
         'const resolve=p=>{const r=rows[p.index];if(!r||r.name!==p.name||r.type!==p.type)throw Error("The project selection changed.");return r.resourceId;};'+
-        'return await ('+authorRecap.toString()+')(selects,{...cfg,ids:cfg.album.map(resolve)},'+makePlan.toString()+');';
+        'return await ('+authorRecap.toString()+')(selects,{...cfg,ids:cfg.album.map(resolve)},'+makePlan.toString()+','+sourceFiles.toString()+');';
       const reply = await sdk.runScript({summary:'Create original-audio recap',script,allowCommit:true,timeoutSeconds:120});
       if (!reply?.result?.draftId) throw Error(reply?.error?.message || 'Selects could not save the recap.');
       return {sequenceId:reply.result.draftId};

@@ -1,3 +1,3 @@
 # Install
 
-Use the Selects panel and skill directories for this private template. The reusable package consists of panel.tsx, plugin.json and SKILL.md. The panel runs inside the Selects template picker. It uses media selected in the current Project.
+Install panel.tsx in the template's Selects panel directory and the remaining manifest files in its skill directory, preserving the assets/music subdirectory. Recreate combines the selected project media with the bundled soundtrack.

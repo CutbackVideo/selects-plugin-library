@@ -1,16 +1,17 @@
 {
   "schemaVersion": 1,
   "id": "recap-original-audio",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "name": "2026 Recap · Original Audio",
-  "summary": "Cut a vertical photo recap to the original Instagram audio by northernelg. Add that audio at zero in Instagram.",
+  "summary": "Create a vertical photo recap and export it with the original audio by northernelg.",
   "status": "experimental",
   "entrypoint": "SKILL.md",
   "installation": "INSTALL.md",
   "files": [
     "SKILL.md",
     "INSTALL.md",
-    "panel.tsx"
+    "panel.tsx",
+    "assets/music/2026-recap-original.m4a"
   ],
   "compatibility": {
     "platforms": [
