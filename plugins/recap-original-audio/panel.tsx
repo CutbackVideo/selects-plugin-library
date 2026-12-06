@@ -133,7 +133,7 @@ async function authorRecap(selects, cfg, planCuts) {
     });
   }
   const openingEnd = plan[0].end;
-  const intro = {lead:'And with that,',year:2026,closing:'comes to a close.',position:32};
+  const intro = {lead:'And with that,',year:2026,closing:'comes to a close.',position:22};
   await draft.addMotionGraphic({label:'Recap intro · Year in ink',tsxCode:cfg.introProgram,
     parameters:intro,editableParameters:[
       {key:'lead',label:'Opening line',type:'text',defaultValue:intro.lead},
