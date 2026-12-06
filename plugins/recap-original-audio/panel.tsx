@@ -208,6 +208,9 @@ export default function Panel({sdk,context}) {
     const apply = async () => {
       const projectId = context.projectId;
       const picked = (run.inputs?.album || []).map(p=>p.resourceId);
+      const audio=await sdk.runScript({summary:'Open the bundled Recap soundtrack',allowCommit:true,timeoutSeconds:120,
+        script:'return await ('+registerSoundtrack.toString()+')(selects,'+JSON.stringify(projectId)+','+sourceFiles.toString()+');'});
+      if (typeof audio?.result!=='string') throw Error(audio?.error?.message || 'Could not import the Recap soundtrack.');
       const items = await sdk.call('listProjectResources',projectId);
       const lookup = id => {
         const index = items.findIndex(r => r.resourceId === id);
@@ -215,9 +218,6 @@ export default function Panel({sdk,context}) {
         return {index,name:items[index].name,type:items[index].type};
       };
       const album = picked.map(lookup);
-      const audio=await sdk.runScript({summary:'Open the bundled Recap soundtrack',allowCommit:true,timeoutSeconds:120,
-        script:'return await ('+registerSoundtrack.toString()+')(selects,'+JSON.stringify(projectId)+','+sourceFiles.toString()+');'});
-      if (typeof audio?.result!=='string') throw Error(audio?.error?.message || 'Could not import the Recap soundtrack.');
       const script = 'const cfg='+JSON.stringify({projectId,album,soundtrackPath:audio.result,title:'my 2026 recap ♡',introProgram,titleProgram})+';'+
         'const rows=await selects.project(cfg.projectId).resources();'+
         'const resolve=p=>{const r=rows[p.index];if(!r||r.name!==p.name||r.type!==p.type)throw Error("The project selection changed.");return r.resourceId;};'+
