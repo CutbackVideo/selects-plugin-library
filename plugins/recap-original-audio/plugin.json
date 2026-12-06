@@ -7,12 +7,32 @@
   "status": "experimental",
   "entrypoint": "SKILL.md",
   "installation": "INSTALL.md",
-  "files": ["SKILL.md", "INSTALL.md", "panel.tsx"],
-  "compatibility": {"platforms": ["macOS arm64", "Windows x64"], "selects": "Requires the Selects image and template Draft APIs."},
+  "files": [
+    "SKILL.md",
+    "INSTALL.md",
+    "panel.tsx"
+  ],
+  "compatibility": {
+    "platforms": [
+      "macOS arm64",
+      "Windows x64"
+    ],
+    "selects": "Requires the Selects image and template Draft APIs."
+  },
   "collection": "visual-highlights",
   "usesCredits": false,
   "inputs": [
-    {"id":"photos","label":"Photos","hint":"Add photos in album order. Smaller albums hold each moment for more beats.","accepts":["image"],"min":1,"max":300,"query":"memorable photos"},
-    {"id":"opening","label":"Opening video (optional)","hint":"Choose a favorite video at least five seconds long, or use the first photo.","accepts":["video"],"min":0,"max":1,"minSeconds":5,"query":"an opening shot"}
+    {
+      "id": "album",
+      "label": "Photos and optional opening video",
+      "hint": "Select your photos and, if you have one, a 5-second opening video. The first photo works as the opening, too.",
+      "accepts": [
+        "image",
+        "video"
+      ],
+      "min": 1,
+      "max": 50,
+      "query": "memorable moments from the year"
+    }
   ]
 }

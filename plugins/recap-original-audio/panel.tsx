@@ -84,15 +84,19 @@ export default function Panel({sdk,context}) {
     started.current = run.runId;
     const apply = async () => {
       const projectId = context.projectId;
-      const photos = (run.inputs?.photos || []).map(p=>p.resourceId);
-      const opening = run.inputs?.opening?.[0]?.resourceId ?? null;
+      const picked = (run.inputs?.album || []).map(p=>p.resourceId);
       const items = await sdk.call('listProjectResources',projectId);
       const lookup = id => {
         const index = items.findIndex(r => r.resourceId === id);
         if (index < 0) throw Error('A selected source has left this project.');
         return {index,name:items[index].name,type:items[index].type};
       };
-      const selection = {photos:photos.map(lookup),opening:opening ? lookup(opening) : null};
+      const album = picked.map(lookup);
+      const photos = album.filter(row => row.type === 'Image');
+      const videos = album.filter(row => row.type === 'Video');
+      if (!photos.length) throw Error('Choose at least one photo for the montage.');
+      if (videos.length > 1) throw Error('Choose one opening video and photos for the montage.');
+      const selection = {photos,opening:videos[0] ?? null};
       const script = 'const cfg='+JSON.stringify({projectId,selection,title:'my 2026 recap ♡',titleProgram})+';'+
         'const rows=await selects.project(cfg.projectId).resources();'+
         'const resolve=p=>{const r=rows[p.index];if(!r||r.name!==p.name||r.type!==p.type)throw Error("The project selection changed.");return r.resourceId;};'+

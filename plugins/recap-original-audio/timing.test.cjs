@@ -26,3 +26,8 @@ test('when opener and album contain the same image it appears once', ()=>{
  const plan=makePlan(30,['a','a','b','c'],'a');
  assert.equal(new Set(plan.map(s=>s.id)).size,plan.length);
 });
+test('Recreate can open a photo-only album or the same album with one opening video', () => {
+ const inputs=require('./plugin.json').inputs;
+ assert.equal(inputs.length,1); assert.deepEqual(inputs[0].accepts,['image','video']);
+ assert.equal(inputs[0].min,1); assert.ok(inputs[0].max<=50);
+});
