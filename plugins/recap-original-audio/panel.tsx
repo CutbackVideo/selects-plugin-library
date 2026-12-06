@@ -32,7 +32,11 @@ const introProgram = `import React from 'react';
 import {useCurrentFrame, useVideoConfig} from 'remotion';
 
 export default function WordMatte({data}) {
-  const frame = Math.round(useCurrentFrame()*60/useVideoConfig().fps);
+  const localFrame=useCurrentFrame();
+  const {fps,durationInFrames}=useVideoConfig();
+  const frame=Math.round(localFrame*60/fps);
+  const remaining=Math.min(1,Math.max(0,(durationInFrames-1-localFrame)/(fps*.25)));
+  const opacity=remaining*remaining*(3-2*remaining);
   // Opening consonants in the template's original audio, on its 60 fps timeline.
   const words = [
     {text:'AND',frame:23,x:66,y:652,width:377,size:237},
@@ -41,7 +45,7 @@ export default function WordMatte({data}) {
     {text:String(data.year),frame:87,x:49,y:1343,width:981,size:488},
   ];
   const visible = words.filter(word=>frame>=word.frame);
-  return <svg viewBox="0 0 1080 1920" width="100%" height="100%" style={{display:'block'}}>
+  return <svg viewBox="0 0 1080 1920" width="100%" height="100%" style={{display:'block',opacity}}>
     <defs>
       <g id="recap-letters" fontFamily='"Arial Black","Helvetica Neue",Arial,sans-serif' fontWeight="900">
         {visible.map(word=><text key={word.frame} x={word.x} y={word.y}
@@ -55,37 +59,6 @@ export default function WordMatte({data}) {
     <rect width="1080" height="1920" fill="#070808" mask="url(#recap-cutouts)"/>
     <use href="#recap-letters" fill="#fff8eb" fillOpacity=".10" stroke="#fff9e9" strokeWidth="1.6" strokeOpacity=".28"/>
   </svg>;
-}`;
-
-// Source-space reveal on the opening clip. Adjacent pieces share the same round tab.
-const puzzleProgram = `
-fn tab(depth: f32, across: f32, unit: vec2f) -> bool {
-  let p = vec2f(depth, across - 0.5) * unit;
-  return (p.x <= 0.105 && abs(p.y) < 0.060) || distance(p,vec2f(0.13,0.0)) < 0.096;
-}
-fn pieceAt(uv: vec2f) -> u32 {
-  let grid = clamp(uv, vec2f(0.00001), vec2f(0.99999)) * vec2f(3.0,4.0);
-  let col = i32(grid.x); let row = i32(grid.y); let p = fract(grid);
-  let even = (col+row)%2 == 0;
-  var x=col; var y=row;
-  if (even) {
-    if (col>0 && tab(p.x,p.y,vec2f(1.0,1.333))) { x-=1; }
-    if (col<2 && tab(1.0-p.x,p.y,vec2f(1.0,1.333))) { x+=1; }
-  } else {
-    if (row>0 && tab(p.y,p.x,vec2f(1.333,1.0))) { y-=1; }
-    if (row<3 && tab(1.0-p.y,p.x,vec2f(1.333,1.0))) { y+=1; }
-  }
-  return u32(y*3+x);
-}
-fn effect(uv: vec2f) -> vec4f {
-  let source = textureSampleLevel(input0,linearSampler,uv,0.0);
-  let v = uniforms.values[0];
-  let board = (uv-vec2f(0.5))*v.xy + vec2f(0.5);
-  // Four spoken anchors: COMES, TO, AN, END. Between them, individual pieces settle.
-  let cues = array<f32,12>(232.0,251.0,218.0,243.0,208.0,257.0,223.0,262.0,235.0,247.0,213.0,239.0);
-  let frame = uniforms.clock.z*60.0*v.z;
-  let reveal = smoothstep(0.0,5.0,frame-cues[pieceAt(board)]+1.0);
-  return source*reveal;
 }`;
 
 const titleProgram = `import React from 'react';import {useVideoConfig} from 'remotion';
@@ -158,9 +131,10 @@ async function authorRecap(selects, cfg, planCuts) {
     const id=await place(media,shot.start,shot.end,speedFor(media,shot.end-shot.start));
     await cover(id,media,shot.zoom);
   }
-  const revealEnd=268;
+  // End each album layer on the closing narration. Its letters then show the same full-frame opener beneath.
+  const swapFrames=[208,220,232,242,251,258];
   // The six windows sit behind the letters. Each is a real, independently playing timeline clip.
-  const tileCount=6;
+  const tileCount=swapFrames.length;
   const sample = (items,count) => Array.from({length:count},(_,i)=>
     items[Math.round(i*(items.length-1)/Math.max(1,count-1))]);
   const photos=album.filter(item=>!item.video);
@@ -175,7 +149,8 @@ async function authorRecap(selects, cfg, planCuts) {
     const cx=width*(slot%3+.5),cy=320+height*(Math.floor(slot/3)+.5);
     const fill=frameSize(media,width,height);
     const scale=fill/fit(media);
-    const id=await place(media,0,revealEnd,speedFor(media,revealEnd));
+    const stop=swapFrames[i];
+    const id=await place(media,0,stop,speedFor(media,stop));
     await draft.setClipTransform({clip:await fresh(id),scale:{x:scale,y:scale},
       position:{x:(cx-540)/1920*100,y:(960-cy)/1920*100}});
     await draft.applyEffectPreset({clip:await fresh(id),presetId:'effects-mask',parameters:{
@@ -185,15 +160,7 @@ async function authorRecap(selects, cfg, planCuts) {
   }
   await draft.addMotionGraphic({label:'Recap · spoken word cutouts',tsxCode:cfg.introProgram,
     parameters:{year:2026},editableParameters:[{key:'year',label:'Year',type:'number',defaultValue:2026,min:1000,max:9999,step:1}],
-    within:await draft.rangeAtFrames(0,revealEnd)});
-  // The reveal and the underlying opener start on the very same source frame and use the same grade.
-  const openingSpeed=speedFor(opener,openingEnd);
-  const top=await place(opener,0,revealEnd,openingSpeed);
-  await cover(top,opener,1);
-  const fill=frameSize(opener,1080,1920);
-  await draft.addVideoEffect({clip:await fresh(top),label:'Recap · interlocking photo reveal',
-    shader:{graph:{schema:'Cutback.ShaderEffect.1',passes:[{id:'puzzle',inputs:['source'],wgsl:cfg.puzzleProgram,
-      parameters:[opener.width*fill/1080,opener.height*fill/1920,openingSpeed?openingSpeed.denominator/openingSpeed.numerator:1]}],output:'puzzle'}}});
+    within:await draft.rangeAtFrames(0,openingEnd-12)});
   await draft.addMotionGraphic({label:'Recap title',tsxCode:cfg.titleProgram,
     parameters:{title:cfg.title},editableParameters:[{key:'title',label:'Title',type:'text',defaultValue:cfg.title}],
     within:await draft.rangeAtFrames(openingEnd,end)});
@@ -220,7 +187,7 @@ export default function Panel({sdk,context}) {
         return {index,name:items[index].name,type:items[index].type};
       };
       const album = picked.map(lookup);
-      const script = 'const cfg='+JSON.stringify({projectId,album,title:'my 2026 recap ♡',introProgram,titleProgram,puzzleProgram})+';'+
+      const script = 'const cfg='+JSON.stringify({projectId,album,title:'my 2026 recap ♡',introProgram,titleProgram})+';'+
         'const rows=await selects.project(cfg.projectId).resources();'+
         'const resolve=p=>{const r=rows[p.index];if(!r||r.name!==p.name||r.type!==p.type)throw Error("The project selection changed.");return r.resourceId;};'+
         'return await ('+authorRecap.toString()+')(selects,{...cfg,ids:cfg.album.map(resolve)},'+makePlan.toString()+');';

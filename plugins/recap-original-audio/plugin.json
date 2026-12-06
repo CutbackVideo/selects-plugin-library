@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "recap-original-audio",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "name": "2026 Recap · Original Audio",
   "summary": "Cut a vertical photo recap to the original Instagram audio by northernelg. Add that audio at zero in Instagram.",
   "status": "experimental",
