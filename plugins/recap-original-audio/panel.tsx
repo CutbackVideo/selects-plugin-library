@@ -69,6 +69,11 @@ async function authorRecap(selects, cfg, planCuts) {
     const fit = Math.min(1080/size.width,1920/size.height);
     const cover = shot.zoom * Math.max(1080/size.width,1920/size.height)/fit;
     if (cover > 1.001) await draft.setClipTransform({clip,scale:{x:cover,y:cover}});
+    await draft.applyEffectPreset({
+      clip,
+      presetId: 'look-bold',
+      parameters: {amount: 75},
+    });
   }
   await draft.addMotionGraphic({label:'Recap title',tsxCode:cfg.titleProgram,
     parameters:{title:cfg.title},editableParameters:[{key:'title',label:'Title',type:'text',defaultValue:cfg.title}],
