@@ -72,7 +72,7 @@ export default function WordMatte({data}) {
 }`;
 
 const titleProgram = `import React from 'react';import {useVideoConfig} from 'remotion';
-export default function Title({data}){const {width}=useVideoConfig();return <div style={{position:'absolute',inset:0,display:'flex',alignItems:'center',justifyContent:'center',color:'white',fontFamily:'Arial, sans-serif',fontWeight:700,fontSize:width*.0305,textShadow:'0 1px 3px #0005'}}>{data.title}</div>}`;
+export default function Title({data}){const {width}=useVideoConfig();return <div style={{position:'absolute',inset:0,display:'flex',alignItems:'center',justifyContent:'center',color:'white',fontFamily:'Arial, sans-serif',fontWeight:700,fontSize:width*.030,textShadow:'0 1px 3px #0005'}}>{data.title}</div>}`;
 
 async function sourceFiles(project) {
   const tree = await project.sourceFiles();
@@ -218,7 +218,7 @@ export default function Panel({sdk,context}) {
         return {index,name:items[index].name,type:items[index].type};
       };
       const album = picked.map(lookup);
-      const script = 'const cfg='+JSON.stringify({projectId,album,soundtrackPath:audio.result,title:'my 2026 recap ♡',introProgram,titleProgram})+';'+
+      const script = 'const cfg='+JSON.stringify({projectId,album,soundtrackPath:audio.result,title:'2026 recap audio is here 🤍',introProgram,titleProgram})+';'+
         'const rows=await selects.project(cfg.projectId).resources();'+
         'const resolve=p=>{const r=rows[p.index];if(!r||r.name!==p.name||r.type!==p.type)throw Error("The project selection changed.");return r.resourceId;};'+
         'return await ('+authorRecap.toString()+')(selects,{...cfg,ids:cfg.album.map(resolve)},'+makePlan.toString()+','+sourceFiles.toString()+');';
