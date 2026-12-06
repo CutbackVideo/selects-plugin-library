@@ -35,8 +35,8 @@ export default function WordMatte({data}) {
   const frame = Math.round(useCurrentFrame()*60/useVideoConfig().fps);
   // Opening consonants in the template's original audio, on its 60 fps timeline.
   const words = [
-    {text:'AND',frame:23,x:66,y:652,width:388,size:237},
-    {text:'WITH',frame:33,x:473,y:652,width:545,size:237},
+    {text:'AND',frame:23,x:66,y:652,width:377,size:237},
+    {text:'WITH',frame:33,x:495,y:652,width:523,size:237},
     {text:'THAT,',frame:50,x:60,y:929,width:956,size:330},
     {text:String(data.year),frame:87,x:49,y:1343,width:981,size:488},
   ];
@@ -53,7 +53,7 @@ export default function WordMatte({data}) {
       </mask>
     </defs>
     <rect width="1080" height="1920" fill="#070808" mask="url(#recap-cutouts)"/>
-    <use href="#recap-letters" fill="none" stroke="#fff9e9" strokeWidth="1.6" opacity=".28"/>
+    <use href="#recap-letters" fill="#fff8eb" fillOpacity=".10" stroke="#fff9e9" strokeWidth="1.6" strokeOpacity=".28"/>
   </svg>;
 }`;
 
@@ -159,12 +159,19 @@ async function authorRecap(selects, cfg, planCuts) {
   }
   const revealEnd=268;
   // The six windows sit behind the letters. Each is a real, independently playing timeline clip.
-  const fillPool=[...videos,...album.filter(item=>!item.video)];
   const tileCount=6;
+  const sample = (items,count) => Array.from({length:count},(_,i)=>
+    items[Math.round(i*(items.length-1)/Math.max(1,count-1))]);
+  const photos=album.filter(item=>!item.video);
+  const videoCount=Math.min(videos.length,tileCount);
+  const movingMedia=videoCount===1 ? [videos[0],videos[0]] : sample(videos,videoCount);
+  const tileMedia=[...movingMedia,...sample(photos,Math.min(photos.length,tileCount-movingMedia.length))];
+  const tileOrder=[0,4,3,2,5,1];
   for (let i=0;i<tileCount;i++) {
-    const media=fillPool[fillPool.length<=tileCount ? i%fillPool.length : Math.round(i*(fillPool.length-1)/(tileCount-1))];
+    const media=tileMedia[i%tileMedia.length];
     const width=360,height=576;
-    const cx=width*(i%3+.5),cy=320+height*(Math.floor(i/3)+.5);
+    const slot=tileOrder[i];
+    const cx=width*(slot%3+.5),cy=320+height*(Math.floor(slot/3)+.5);
     const fill=frameSize(media,width,height);
     const scale=fill/fit(media);
     const id=await place(media,0,revealEnd,speedFor(media,revealEnd));
