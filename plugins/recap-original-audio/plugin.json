@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "recap-original-audio",
-  "version": "0.1.3",
+  "version": "0.2.0",
   "name": "2026 Recap · Original Audio",
   "summary": "Cut a vertical photo recap to the original Instagram audio by northernelg. Add that audio at zero in Instagram.",
   "status": "experimental",
@@ -24,8 +24,8 @@
   "inputs": [
     {
       "id": "album",
-      "label": "Photos and optional opening video",
-      "hint": "Select your photos and, if you have one, a 5-second opening video. The first photo works as the opening, too.",
+      "label": "Photos and videos",
+      "hint": "Choose your photos and videos. A five-second opening video is welcome. Photos alone work, too.",
       "accepts": [
         "image",
         "video"

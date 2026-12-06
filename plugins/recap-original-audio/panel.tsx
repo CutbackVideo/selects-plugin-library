@@ -31,55 +31,61 @@ function makePlan(photos, opening) {
 const introProgram = `import React from 'react';
 import {useCurrentFrame, useVideoConfig} from 'remotion';
 
-const ramp = (value, from, to) => Math.max(0, Math.min(1, (value-from)/(to-from)));
-const settle = t => 1-Math.pow(1-t,3);
-
-export default function RecapIntro({data}) {
-  const frame = useCurrentFrame();
-  const {fps,durationInFrames} = useVideoConfig();
-  const t = frame/fps;
-  const out = ramp((durationInFrames-frame-1)/fps,0,.34);
-  const pen = ramp(t,.10,1.45);
-  const sign = ramp(t,1.24,1.78);
-  const closing = settle(ramp(t,2.28,3.48));
-  const digits = String(data.year).split('');
-  const spacing = 106;
-  const yearStart = 500-(digits.length-1)*spacing/2;
-  const serif = '"Bodoni 72", Didot, "Times New Roman", serif';
-  const script = '"Snell Roundhand", "Segoe Script", "Brush Script MT", cursive';
-  return <div style={{position:'absolute',left:'7%',width:'86%',top:data.position+'%',transform:'translateY(-50%)',opacity:out}}>
-    <svg viewBox="0 0 1000 430" width="100%" style={{display:'block',overflow:'visible'}} aria-label={data.lead+' '+data.year+' '+data.closing}>
-      <defs>
-        <radialGradient id="paper-shadow"><stop stopColor="#20191a" stopOpacity=".38"/><stop offset=".60" stopColor="#20191a" stopOpacity=".20"/><stop offset="1" stopColor="#20191a" stopOpacity="0"/></radialGradient>
-        <clipPath id="signature"><rect x="0" y="0" width={1000*pen} height="145"/></clipPath>
-        <clipPath id="year"><rect x="0" y="113" width="1000" height="179"/></clipPath>
-        <clipPath id="closing"><rect x="0" y="292" width="1000" height="98"/></clipPath>
-      </defs>
-      <ellipse cx="500" cy="213" rx="515" ry="238" fill="url(#paper-shadow)" opacity={settle(ramp(t,.1,.9))}/>
-      <g fill="#fff9ef" stroke="#362b29" strokeOpacity=".56" strokeWidth="1.3" paintOrder="stroke" textAnchor="middle" style={{filter:'drop-shadow(0px 2px 4px rgba(23,16,19,.48))'}}>
-        <g transform="rotate(-4 500 80)" clipPath="url(#signature)">
-          <text x="500" y="99" fontFamily={script} fontSize="91">{data.lead}</text>
-        </g>
-        <g clipPath="url(#year)" fontFamily={serif} fontSize="204">
-          {digits.map((digit,i)=>{
-            const x = yearStart+i*spacing;
-            const rise = settle(ramp(t,1.06+i*.11,1.52+i*.11));
-            const last = i===digits.length-1;
-            const tick = settle(ramp(t,1.92,2.36));
-            const y = 277+168*(1-rise);
-            return <g key={i} opacity={rise}>
-              {last && <text x={x} y={y-175*tick} opacity={1-tick}>{(Number(digit)+9)%10}</text>}
-              <text x={x} y={y+(last?175*(1-tick):0)}>{digit}</text>
-            </g>;
-          })}
-        </g>
-        <path d="M704 101 Q730 94 758 95 Q741 96 730 100" fill="none" stroke="#fff9ef" strokeOpacity=".91" strokeWidth="2" strokeLinecap="round" pathLength="1" strokeDasharray="1" strokeDashoffset={1-sign} opacity={sign}/>
-        <g clipPath="url(#closing)">
-          <text x="500" y={346+46*(1-closing)} opacity={closing} fontFamily={serif} fontStyle="italic" fontSize="63">{data.closing}</text>
-        </g>
+export default function WordMatte({data}) {
+  const frame = Math.round(useCurrentFrame()*60/useVideoConfig().fps);
+  // Opening consonants in the template's original audio, on its 60 fps timeline.
+  const words = [
+    {text:'AND',frame:23,x:66,y:652,width:388,size:237},
+    {text:'WITH',frame:33,x:473,y:652,width:545,size:237},
+    {text:'THAT,',frame:50,x:60,y:929,width:956,size:330},
+    {text:String(data.year),frame:87,x:49,y:1343,width:981,size:488},
+  ];
+  const visible = words.filter(word=>frame>=word.frame);
+  return <svg viewBox="0 0 1080 1920" width="100%" height="100%" style={{display:'block'}}>
+    <defs>
+      <g id="recap-letters" fontFamily='"Arial Black","Helvetica Neue",Arial,sans-serif' fontWeight="900">
+        {visible.map(word=><text key={word.frame} x={word.x} y={word.y}
+          fontSize={word.size} textLength={word.width} lengthAdjust="spacingAndGlyphs">{word.text}</text>)}
       </g>
-    </svg>
-  </div>;
+      <mask id="recap-cutouts" maskUnits="userSpaceOnUse" x="0" y="0" width="1080" height="1920">
+        <rect width="1080" height="1920" fill="white"/>
+        <use href="#recap-letters" fill="black"/>
+      </mask>
+    </defs>
+    <rect width="1080" height="1920" fill="#070808" mask="url(#recap-cutouts)"/>
+    <use href="#recap-letters" fill="none" stroke="#fff9e9" strokeWidth="1.6" opacity=".28"/>
+  </svg>;
+}`;
+
+// Source-space reveal on the opening clip. Adjacent pieces share the same round tab.
+const puzzleProgram = `
+fn tab(depth: f32, across: f32, unit: vec2f) -> bool {
+  let p = vec2f(depth, across - 0.5) * unit;
+  return (p.x <= 0.105 && abs(p.y) < 0.060) || distance(p,vec2f(0.13,0.0)) < 0.096;
+}
+fn pieceAt(uv: vec2f) -> u32 {
+  let grid = clamp(uv, vec2f(0.00001), vec2f(0.99999)) * vec2f(3.0,4.0);
+  let col = i32(grid.x); let row = i32(grid.y); let p = fract(grid);
+  let even = (col+row)%2 == 0;
+  var x=col; var y=row;
+  if (even) {
+    if (col>0 && tab(p.x,p.y,vec2f(1.0,1.333))) { x-=1; }
+    if (col<2 && tab(1.0-p.x,p.y,vec2f(1.0,1.333))) { x+=1; }
+  } else {
+    if (row>0 && tab(p.y,p.x,vec2f(1.333,1.0))) { y-=1; }
+    if (row<3 && tab(1.0-p.y,p.x,vec2f(1.333,1.0))) { y+=1; }
+  }
+  return u32(y*3+x);
+}
+fn effect(uv: vec2f) -> vec4f {
+  let source = textureSampleLevel(input0,linearSampler,uv,0.0);
+  let v = uniforms.values[0];
+  let board = (uv-vec2f(0.5))*v.xy + vec2f(0.5);
+  // Four spoken anchors: COMES, TO, AN, END. Between them, individual pieces settle.
+  let cues = array<f32,12>(232.0,251.0,218.0,243.0,208.0,257.0,223.0,262.0,235.0,247.0,213.0,239.0);
+  let frame = uniforms.clock.z*60.0*v.z;
+  let reveal = smoothstep(0.0,5.0,frame-cues[pieceAt(board)]+1.0);
+  return source*reveal;
 }`;
 
 const titleProgram = `import React from 'react';import {useVideoConfig} from 'remotion';
@@ -88,13 +94,12 @@ export default function Title({data}){const {width}=useVideoConfig();return <div
 async function authorRecap(selects, cfg, planCuts) {
   const project = selects.project(cfg.projectId);
   const inventory = await project.resources();
-  const selectedIds = cfg.photos.concat(cfg.opening ? [cfg.opening] : []);
   const tree = await project.sourceFiles();
   const files = [];
   const visit = nodes => {
     for (const node of nodes) {
       if (node.type === 'dir') visit(node.children);
-      else if (selectedIds.includes(node.resourceId)) files.push(node);
+      else if (cfg.ids.includes(node.resourceId)) files.push(node);
     }
   };
   if ('fileTree' in tree) visit(tree.fileTree);
@@ -102,46 +107,84 @@ async function authorRecap(selects, cfg, planCuts) {
     const page = await project.sourceFiles({folder:folder.name});
     if ('fileTree' in page) visit(page.fileTree);
   }
+  const album = Array.from(new Set(cfg.ids)).map(id => {
+    const resource=inventory.find(r=>r.resourceId===id);
+    const file=files.find(f=>f.resourceId===id);
+    if (!file?.frameSize?.width || !file.frameSize.height || !resource ||
+        !['Image','Video'].includes(resource.type)) throw Error('Choose photos or videos with readable dimensions.');
+    if (resource.type==='Video' && !(file.durationSeconds>0)) throw Error('Could not read the length of a selected video.');
+    return {id,video:resource.type==='Video',length:file.durationSeconds,...file.frameSize};
+  });
+  if (!album.length) throw Error('Choose at least one photo or video.');
+  const videos = album.filter(item=>item.video);
+  const opener = videos.find(item=>item.length>=4.9) ?? videos[0] ?? album[0];
+  const otherMedia = album.filter(item=>item.id!==opener.id);
+  const plan = planCuts(otherMedia.length && opener.video ? otherMedia.map(r=>r.id) : album.map(r=>r.id),opener.id);
   const draft = await project.createDraft({name:'2026 Recap · Original Audio'});
   await draft.setSettings({frameRate:'60/1',frameSize:{width:1080,height:1920}});
   const {fps} = await draft.meta();
   if (fps !== 60) throw Error('The recap requires a 60 fps sequence to preserve its cut frames.');
-  const plan = planCuts(cfg.photos, cfg.opening);
-  const end = plan[plan.length - 1].end;
+  const openingEnd = plan[0].end;
+  const end = plan[plan.length-1].end;
   await draft.insertGap({seconds:end/fps});
-  const placedClip = async shot => {
+  const fresh = async id => {
     const clips = await draft.clips({trackScope:'all'});
-    const clip = clips.find(c => c.resourceId === shot.id && c.startFrame === shot.start && c.endFrame === shot.end);
-    if (!clip) throw Error('The source could not cover its beat interval.');
+    const clip = clips.find(c=>c.clipId===id);
+    if (!clip) throw Error('The placed recap clip is unavailable.');
     return clip;
   };
+  const speedFor = (media,frames) => {
+    if (!media.video || media.length*fps>=frames) return undefined;
+    return {numerator:Math.max(1,Math.floor(media.length*fps)-1),denominator:frames};
+  };
+  const place = async (media,start,stop,speed) => {
+    const previous = new Set((await draft.clips({trackScope:'all'})).map(c=>c.clipId));
+    await draft.overlayResource({resource:project.resource(media.id),over:await draft.rangeAtFrames(start,stop),
+      withSound:false,...(speed ? {playbackSpeed:speed} : {})});
+    const clip = (await draft.clips({trackScope:'all'})).find(c=>!previous.has(c.clipId)&&c.resourceId===media.id&&c.startFrame===start&&c.endFrame===stop);
+    if (!clip) throw Error('The source could not cover its beat interval.');
+    return clip.clipId;
+  };
+  const frameSize = (media,w,h) => Math.max(w/media.width,h/media.height);
+  const fit = media => Math.min(1080/media.width,1920/media.height);
+  const cover = async (id,media,zoom) => {
+    const scale = zoom*frameSize(media,1080,1920)/fit(media);
+    if (scale>1.001) await draft.setClipTransform({clip:await fresh(id),scale:{x:scale,y:scale}});
+    await draft.applyEffectPreset({clip:await fresh(id),presetId:'look-bold',parameters:{amount:75}});
+  };
   for (const shot of plan) {
-    const resource = inventory.find(r => r.resourceId === shot.id);
-    const media = files.find(r => r.resourceId === shot.id);
-    const size = media?.frameSize;
-    if (!size?.width || !size.height || !resource) throw Error('Could not read the dimensions of a selected source.');
-    if (resource.type !== 'Image' && !(shot.id === cfg.opening && resource.type === 'Video')) throw Error('Choose photos for the montage and an optional video for the opening.');
-    const over = await draft.rangeAtFrames(shot.start,shot.end);
-    await draft.overlayResource({resource:project.resource(shot.id), over, withSound:false});
-    const fit = Math.min(1080/size.width,1920/size.height);
-    const cover = shot.zoom * Math.max(1080/size.width,1920/size.height)/fit;
-    if (cover > 1.001) await draft.setClipTransform({clip:await placedClip(shot),scale:{x:cover,y:cover}});
-    await draft.applyEffectPreset({
-      clip: await placedClip(shot),
-      presetId: 'look-bold',
-      parameters: {amount: 75},
-    });
+    const media=album.find(item=>item.id===shot.id);
+    const id=await place(media,shot.start,shot.end,speedFor(media,shot.end-shot.start));
+    await cover(id,media,shot.zoom);
   }
-  const openingEnd = plan[0].end;
-  const intro = {lead:'And with that,',year:2026,closing:'comes to a close.',position:22};
-  await draft.addMotionGraphic({label:'Recap intro · Year in ink',tsxCode:cfg.introProgram,
-    parameters:intro,editableParameters:[
-      {key:'lead',label:'Opening line',type:'text',defaultValue:intro.lead},
-      {key:'year',label:'Year',type:'number',defaultValue:intro.year,min:1000,max:9999,step:1},
-      {key:'closing',label:'Closing line',type:'text',defaultValue:intro.closing},
-      {key:'position',label:'Vertical position (%)',type:'number',defaultValue:intro.position,min:18,max:78,step:1},
-    ],
-    within:await draft.rangeAtFrames(0,openingEnd)});
+  const revealEnd=268;
+  // The six windows sit behind the letters. Each is a real, independently playing timeline clip.
+  const fillPool=[...videos,...album.filter(item=>!item.video)];
+  const tileCount=6;
+  for (let i=0;i<tileCount;i++) {
+    const media=fillPool[fillPool.length<=tileCount ? i%fillPool.length : Math.round(i*(fillPool.length-1)/(tileCount-1))];
+    const width=360,height=576;
+    const cx=width*(i%3+.5),cy=320+height*(Math.floor(i/3)+.5);
+    const fill=frameSize(media,width,height);
+    const scale=fill/fit(media);
+    const id=await place(media,0,revealEnd,speedFor(media,revealEnd));
+    await draft.setClipTransform({clip:await fresh(id),scale:{x:scale,y:scale},
+      position:{x:(cx-540)/1920*100,y:(960-cy)/1920*100}});
+    await draft.applyEffectPreset({clip:await fresh(id),presetId:'effects-mask',parameters:{
+      shape:'rectangle',x:0,y:0,width:width/fill/media.width*1080,height:height/fill/media.height*1920,
+      rotation:0,roundness:0,feather:0,inverse:false}});
+  }
+  await draft.addMotionGraphic({label:'Recap · spoken word cutouts',tsxCode:cfg.introProgram,
+    parameters:{year:2026},editableParameters:[{key:'year',label:'Year',type:'number',defaultValue:2026,min:1000,max:9999,step:1}],
+    within:await draft.rangeAtFrames(0,revealEnd)});
+  // The reveal and the underlying opener start on the very same source frame and use the same grade.
+  const openingSpeed=speedFor(opener,openingEnd);
+  const top=await place(opener,0,revealEnd,openingSpeed);
+  await cover(top,opener,1);
+  const fill=frameSize(opener,1080,1920);
+  await draft.addVideoEffect({clip:await fresh(top),label:'Recap · interlocking photo reveal',
+    shader:{graph:{schema:'Cutback.ShaderEffect.1',passes:[{id:'puzzle',inputs:['source'],wgsl:cfg.puzzleProgram,
+      parameters:[opener.width*fill/1080,opener.height*fill/1920,openingSpeed?openingSpeed.denominator/openingSpeed.numerator:1]}],output:'puzzle'}}});
   await draft.addMotionGraphic({label:'Recap title',tsxCode:cfg.titleProgram,
     parameters:{title:cfg.title},editableParameters:[{key:'title',label:'Title',type:'text',defaultValue:cfg.title}],
     within:await draft.rangeAtFrames(openingEnd,end)});
@@ -168,16 +211,10 @@ export default function Panel({sdk,context}) {
         return {index,name:items[index].name,type:items[index].type};
       };
       const album = picked.map(lookup);
-      const photos = album.filter(row => row.type === 'Image');
-      const videos = album.filter(row => row.type === 'Video');
-      if (!photos.length) throw Error('Choose at least one photo for the montage.');
-      if (videos.length > 1) throw Error('Choose one opening video and photos for the montage.');
-      const selection = {photos,opening:videos[0] ?? null};
-      const script = 'const cfg='+JSON.stringify({projectId,selection,title:'my 2026 recap ♡',introProgram,titleProgram})+';'+
+      const script = 'const cfg='+JSON.stringify({projectId,album,title:'my 2026 recap ♡',introProgram,titleProgram,puzzleProgram})+';'+
         'const rows=await selects.project(cfg.projectId).resources();'+
         'const resolve=p=>{const r=rows[p.index];if(!r||r.name!==p.name||r.type!==p.type)throw Error("The project selection changed.");return r.resourceId;};'+
-        'const input={...cfg,photos:cfg.selection.photos.map(resolve),opening:cfg.selection.opening?resolve(cfg.selection.opening):null};'+
-        'return await ('+authorRecap.toString()+')(selects,input,'+makePlan.toString()+');';
+        'return await ('+authorRecap.toString()+')(selects,{...cfg,ids:cfg.album.map(resolve)},'+makePlan.toString()+');';
       const reply = await sdk.runScript({summary:'Create original-audio recap',script,allowCommit:true,timeoutSeconds:120});
       if (!reply?.result?.draftId) throw Error(reply?.error?.message || 'Selects could not save the recap.');
       return {sequenceId:reply.result.draftId};
