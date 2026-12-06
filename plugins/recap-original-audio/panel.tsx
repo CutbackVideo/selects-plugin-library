@@ -118,8 +118,8 @@ async function authorRecap(selects, cfg, planCuts) {
   if (!album.length) throw Error('Choose at least one photo or video.');
   const videos = album.filter(item=>item.video);
   const opener = videos.find(item=>item.length>=4.9) ?? videos[0] ?? album[0];
-  const otherMedia = album.filter(item=>item.id!==opener.id);
-  const plan = planCuts(otherMedia.length && opener.video ? otherMedia.map(r=>r.id) : album.map(r=>r.id),opener.id);
+  const montage = opener.video && album.some(item=>!item.video) ? album.filter(item=>item.id!==opener.id) : album;
+  const plan = planCuts(montage.map(item=>item.id),opener.id);
   const draft = await project.createDraft({name:'2026 Recap · Original Audio'});
   await draft.setSettings({frameRate:'60/1',frameSize:{width:1080,height:1920}});
   const {fps} = await draft.meta();
