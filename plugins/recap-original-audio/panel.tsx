@@ -106,7 +106,7 @@ async function registerBundledMedia(selects,projectId,listFiles) {
   const home=(await selects.files.environment()).homedir.split(String.fromCharCode(92)).join('/');
   const assets=home+'/.selects/skills/recap-original-audio/assets/';
   const soundtrackPath=assets+'music/2026-recap-original.m4a';
-  const endingPath=assets+'ending/share-to-pickle-ivory.mp4';
+  const endingPath=assets+'ending/share-to-dots.mp4';
   const files=await listFiles(project);
   const paths=[soundtrackPath,endingPath].filter(path=>!files.some(file=>file.path===path));
   if (paths.length) await project.importFiles({paths});
@@ -120,7 +120,7 @@ async function authorRecap(selects, cfg, planCuts, listFiles) {
   const soundtrack=files.find(file=>file.type==='audio' && file.path===cfg.soundtrackPath);
   if (!soundtrack) throw Error('Could not open the bundled 2026 Recap soundtrack.');
   const ending=files.find(file=>file.path===cfg.endingPath);
-  if (!(ending?.durationSeconds>0)) throw Error('Could not open the bundled Pickle ending.');
+  if (!(ending?.durationSeconds>0)) throw Error('Could not open the bundled Dots ending.');
   const album = Array.from(new Set(cfg.ids)).map(id => {
     const resource=inventory.find(r=>r.resourceId===id);
     const file=files.find(f=>f.resourceId===id);
@@ -209,7 +209,7 @@ async function authorRecap(selects, cfg, planCuts, listFiles) {
     within:await draft.rangeAtFrames(openingEnd,end)});
   await place({id:ending.resourceId},end,finalFrame,undefined,true);
   const meta = await draft.meta();
-  if (meta.durationFrames !== finalFrame) throw Error('The finished Draft does not include the complete Pickle ending.');
+  if (meta.durationFrames !== finalFrame) throw Error('The finished Draft does not include the complete Dots ending.');
   const saved = await draft.commitAll('Create Instagram beat-synced recap');
   if (!saved.createdDraftId) throw Error('The saved Draft has no ID.');
   return {draftId:saved.createdDraftId, fps, frames:finalFrame, shots:plan.length};
@@ -224,7 +224,7 @@ export default function Panel({sdk,context}) {
     const apply = async () => {
       const projectId = context.projectId;
       const picked = (run.inputs?.album || []).map(p=>p.resourceId);
-      const media=await sdk.runScript({summary:'Open the Recap soundtrack and Pickle ending',allowCommit:true,timeoutSeconds:120,
+      const media=await sdk.runScript({summary:'Open the Recap soundtrack and Dots ending',allowCommit:true,timeoutSeconds:120,
         script:'return await ('+registerBundledMedia.toString()+')(selects,'+JSON.stringify(projectId)+','+sourceFiles.toString()+');'});
       if (!media?.result?.soundtrackPath || !media.result.endingPath) throw Error(media?.error?.message || 'Could not import the bundled Recap media.');
       const items = await sdk.call('listProjectResources',projectId);

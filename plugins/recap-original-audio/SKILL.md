@@ -12,4 +12,4 @@ The opening uses the selected album as live footage inside bold letterforms. AND
 
 The timing map is anchored to the beginning of the original sound on https://www.instagram.com/reel/DfxL_y9xE3c/. The opening ends at frame 294 of the 60 fps reference. Thirty-two montage shots lead into the ending at frame 1255. The picture ends at frame 1402. The template creates a 60 fps Draft so each original cut lands on its measured frame.
 
-Export the Draft directly. The original music ends with the montage at frame 1402. The 9.4-second ending shows an iPhone copying the Reel link and pasting it into Pickle chat. The original backing track lands on Copy Link and fades as the Reel URL appears in the Pickle composer.
+Export the Draft directly. The original music ends with the montage at frame 1402. The 9.4-second ending shows viewers how to tap Share on the Reel and select Dots directly. Its audio is embedded in the ending.

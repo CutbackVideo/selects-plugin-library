@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "recap-original-audio",
-  "version": "0.3.10",
+  "version": "0.3.10-dots.1",
   "name": "2026 Recap · Original Audio",
   "summary": "Create a vertical photo recap and export it with the original audio by northernelg.",
   "status": "experimental",
@@ -12,7 +12,7 @@
     "INSTALL.md",
     "panel.tsx",
     "assets/music/2026-recap-original.m4a",
-    "assets/ending/share-to-pickle-ivory.mp4"
+    "assets/ending/share-to-dots.mp4"
   ],
   "compatibility": {
     "platforms": [
