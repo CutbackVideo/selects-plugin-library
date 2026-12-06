@@ -12,4 +12,4 @@ The opening uses the selected album as live footage inside bold letterforms. AND
 
 The timing map is anchored to the beginning of the original sound on https://www.instagram.com/reel/DfxL_y9xE3c/. The opening ends at frame 294 of the 60 fps reference. Thirty-two montage shots lead into the ending at frame 1255. The picture ends at frame 1402. The template creates a 60 fps Draft so each original cut lands on its measured frame.
 
-Export the Draft directly. The original music ends with the montage at frame 1402. The 9.4-second ending shows viewers how to tap Share on the Reel and select Dots directly. Its audio is embedded in the ending.
+Export the Draft directly. The original music ends with the montage at frame 1402. The 9.4-second ending shows viewers how to open the Reel’s share menu, choose 공유 대상…, and select the Dot recipient in the iOS share sheet. Its audio is embedded in the ending.
