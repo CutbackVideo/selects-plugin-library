@@ -72,7 +72,17 @@ export default function WordMatte({data}) {
 }`;
 
 const titleProgram = `import React from 'react';import {useVideoConfig} from 'remotion';
-export default function Title({data}){const {width}=useVideoConfig();return <div style={{position:'absolute',inset:0,display:'flex',alignItems:'center',justifyContent:'center',color:'white',fontFamily:'Arial, sans-serif',fontWeight:700,fontSize:width*.030,textShadow:'0 1px 3px #0005'}}>{data.title}</div>}`;
+export default function Title({data}) {
+  const {width}=useVideoConfig();
+  return <div style={{position:'absolute',inset:0,display:'flex',alignItems:'center',justifyContent:'center',color:'white',fontFamily:'Arial, sans-serif',fontWeight:700,fontSize:width*.030,textShadow:'0 1px 3px #0005'}}>
+    <span>{data.title.split('🤍').map((text,i)=><React.Fragment key={i}>
+      {i>0 && <svg viewBox="0 0 24 24" width="1em" height="1em" style={{verticalAlign:'-.14em',filter:'drop-shadow(0 1px 1px #0005)'}}>
+        <path fill="currentColor" d="M12 22C10.3 20.4 1 13.5 1 7.4 1 1.3 8.4-.6 12 5.2 15.6-.6 23 1.3 23 7.4 23 13.5 13.7 20.4 12 22Z"/>
+      </svg>}
+      {text}
+    </React.Fragment>)}</span>
+  </div>;
+}`;
 
 async function sourceFiles(project) {
   const tree = await project.sourceFiles();
