@@ -4,24 +4,27 @@
 // @icon music
 import React from "react";
 
-function makePlan(fps, photos, opening) {
-  // Each mark is the first visible frame of a cut in the 60 fps reference.
-  // The 33 marks were verified against the bass attacks in the original audio.
-  const beats = [294,324,354,384,414,446,474,504,534,564,595,625,655,684,714,745,776,
-                 805,835,865,895,924,955,985,1015,1045,1075,1105,1135,1165,1195,1225,1255];
-  const end = Math.round(1402 * fps / 60);
+function makePlan(photos, opening) {
+  // First visible frames in the 60 fps reference, including its opening shot.
+  const starts = [0,294,324,354,384,414,446,474,504,534,564,595,625,655,684,714,745,776,
+                  805,835,865,895,924,955,985,1015,1045,1075,1105,1135,1165,1195,1225,1255];
   const pool = Array.from(new Set(photos));
-  if (!Number.isFinite(fps) || fps < 3 || !pool.length) throw Error("Choose at least one photo.");
+  if (!pool.length) throw Error("Choose at least one photo.");
   const first = opening || pool[0];
   const others = pool.filter(id => id !== first);
-  const count = Math.min(others.length, beats.length);
-  const starts = [0], ids = [first];
-  for (let i = 0; i < count; i++) {
-    const fraction = count > 1 ? i / (count - 1) : 0;
-    starts.push(Math.round(beats[Math.round(fraction * (beats.length - 1))] * fps / 60));
-    ids.push(others[Math.round(fraction * (others.length - 1))]);
+  const slots = starts.length - 1;
+  const cycle = pool.includes(first) ? [...others, first] : others;
+  const ids = [first];
+  for (let i = 0; i < slots; i++) {
+    if (others.length >= slots) ids.push(others[Math.round(i * (others.length - 1) / (slots - 1))]);
+    else ids.push(cycle[i % cycle.length]);
   }
-  return ids.map((id, i) => ({id, start: starts[i], end: starts[i + 1] ?? end}));
+  let zoom = 1;
+  return ids.map((id, i) => {
+    // With only one photo, alternate two framings so the cut is still visible.
+    zoom = i > 0 && id === ids[i - 1] && zoom === 1 ? 1.16 : 1;
+    return {id, start:starts[i], end:starts[i + 1] ?? 1402, zoom};
+  });
 }
 // End of timing plan
 
@@ -46,11 +49,12 @@ async function authorRecap(selects, cfg, planCuts) {
     if ('fileTree' in page) visit(page.fileTree);
   }
   const draft = await project.createDraft({name:'2026 Recap · Original Audio'});
+  await draft.setSettings({frameRate:'60/1',frameSize:{width:1080,height:1920}});
   const {fps} = await draft.meta();
-  const plan = planCuts(fps, cfg.photos, cfg.opening);
+  if (fps !== 60) throw Error('The recap requires a 60 fps sequence to preserve its cut frames.');
+  const plan = planCuts(cfg.photos, cfg.opening);
   const end = plan[plan.length - 1].end;
   await draft.insertGap({seconds:end/fps});
-  await draft.setFrameSize({width:1080,height:1920});
   for (const shot of plan) {
     const resource = inventory.find(r => r.resourceId === shot.id);
     const media = files.find(r => r.resourceId === shot.id);
@@ -63,7 +67,7 @@ async function authorRecap(selects, cfg, planCuts) {
     const clip = clips.find(c => c.resourceId === shot.id && c.startFrame === shot.start && c.endFrame === shot.end);
     if (!clip) throw Error('The source could not cover its beat interval.');
     const fit = Math.min(1080/size.width,1920/size.height);
-    const cover = Math.max(1080/size.width,1920/size.height)/fit;
+    const cover = shot.zoom * Math.max(1080/size.width,1920/size.height)/fit;
     if (cover > 1.001) await draft.setClipTransform({clip,scale:{x:cover,y:cover}});
   }
   await draft.addMotionGraphic({label:'Recap title',tsxCode:cfg.titleProgram,
