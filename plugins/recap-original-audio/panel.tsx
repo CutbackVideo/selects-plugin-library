@@ -4,38 +4,30 @@
 // @icon music
 import React from "react";
 
-function makePlan(photos, opening, motion = []) {
-  // First visible frames in the 60 fps reference, including its opening shot.
-  const starts = [0,294,324,354,384,414,446,474,504,534,564,595,625,655,684,714,745,776,
+function makePlan(photos, opening, motion = [], closing) {
+  // Keep the original beat grid except the cut at 294: the opener spans that beat.
+  const starts = [0,324,354,384,414,446,474,504,534,564,595,625,655,684,714,745,776,
                   805,835,865,895,924,955,985,1015,1045,1075,1105,1135,1165,1195,1225,1255];
-  const pool = Array.from(new Set(photos));
-  if (!pool.length && !opening) throw Error("Choose at least one photo.");
-  const first = opening || pool[0];
-  const others = pool.filter(id => id !== first);
-  const slots = starts.length - 1;
-  const cycle = pool.includes(first) ? [...others, first] : others;
-  // Leave the longer final beat for a still. Space motion through the body even if ZIP names cluster.
-  const moving = motion.slice(0, Math.max(4, slots - pool.length));
-  const motionSlots = new Map(moving.map((id, index) =>
-    [moving.length > slots / 2 ? Math.floor(index * (slots - 1) / moving.length) : Math.round((index + 1) * (slots - 1) / (moving.length + 1)), id]));
-  const fill = others.length >= slots - moving.length ? others : cycle.length ? cycle : [first];
-  const stillSlots = slots - moving.length;
-  const ids = [first];
-  let still = 0;
-  for (let i = 0; i < slots; i++) {
-    if (motionSlots.has(i)) ids.push(motionSlots.get(i));
-    else {
-      const index = fill.length > stillSlots ? Math.round(still * (fill.length - 1) / (stillSlots - 1)) : still % fill.length;
-      ids.push(fill[index]);
-      still++;
-    }
-  }
-  let zoom = 1;
-  return ids.map((id, i) => {
-    // With only one photo, alternate two framings so the cut is still visible.
-    zoom = i > 0 && id === ids[i - 1] && zoom === 1 ? 1.16 : 1;
-    return {id, start:starts[i], end:starts[i + 1] ?? 1402, zoom};
+  const first = opening ?? photos[0];
+  if (!first) throw Error('Choose at least one photo or video.');
+  const last = closing ?? photos[photos.length-1] ?? first;
+  const interior = [...new Set(photos)].filter(id=>id!==first && id!==last);
+  const stills = interior.length ? interior : [...new Set([...photos,first,last])];
+  const count = starts.length-2;
+  const pool = [...new Set(motion)].filter(id=>id!==first && id!==last);
+  const sample = (items,i,n) => items[n===1 ? 0 : Math.round(i*(items.length-1)/(n-1))];
+  const movingCount = Math.min(pool.length,count,Math.max(4,count-interior.length));
+  const moving = new Map(Array.from({length:movingCount},(_,i)=>[
+    Math.floor((i+.5)*count/movingCount), sample(pool,i,movingCount)
+  ]));
+  const remaining = count-movingCount;
+  let still=0;
+  const body = Array.from({length:count},(_,i)=>{
+    if (moving.has(i)) return moving.get(i);
+    const index=still++;
+    return stills.length>=remaining ? sample(stills,index,remaining) : stills[index%stills.length];
   });
+  return [first,...body,last].map((id,i)=>({id,start:starts[i],end:starts[i+1] ?? 1402}));
 }
 // End of timing plan
 
@@ -138,14 +130,19 @@ async function authorRecap(selects, cfg, planCuts, listFiles) {
     if (!file?.frameSize?.width || !file.frameSize.height || !resource ||
         !['Image','Video'].includes(resource.type)) throw Error('Choose photos or videos with readable dimensions.');
     if (resource.type==='Video' && !(file.durationSeconds>0)) throw Error('Could not read the length of a selected video.');
-    return {id,video:resource.type==='Video',length:file.durationSeconds,...file.frameSize};
+    return {id,name:resource.name,video:resource.type==='Video',length:file.durationSeconds,...file.frameSize};
   });
   if (!album.length) throw Error('Choose at least one photo or video.');
   const videos = album.filter(item=>item.video);
-  const opener = videos.find(item=>item.length>=4.9) ?? videos[0] ?? album[0];
   const stills = album.filter(item=>!item.video);
-  const motion = stills.length ? videos.filter(item=>item.id!==opener.id).map(item=>item.id) : [];
-  const plan = planCuts((stills.length ? stills : album).map(item=>item.id),opener.id,motion);
+  const designated = videos.find(item=>/^(?:99-closing|closing|video-[0-9]+-closing)\./i.test(item.name));
+  const available = videos.filter(item=>item!==designated);
+  const opener = available.find(item=>item.length>=5.4) ?? available.find(item=>item.length>=4.9)
+    ?? stills[0] ?? available[0] ?? designated;
+  const others = videos.filter(item=>item!==opener);
+  const closer = designated ?? others.slice().reverse().find(item=>item.length>=2.45) ?? others.at(-1) ?? videos[0];
+  const motion = videos.filter(item=>item!==opener && item!==closer);
+  const plan = planCuts(stills.map(item=>item.id),opener.id,motion.map(item=>item.id),closer?.id);
   const draft = await project.createDraft({name:'2026 Recap · Original Audio'});
   await draft.setSettings({frameRate:'60/1',frameSize:{width:1080,height:1920}});
   const {fps} = await draft.meta();
@@ -154,7 +151,7 @@ async function authorRecap(selects, cfg, planCuts, listFiles) {
   const end = plan[plan.length-1].end;
   const finalFrame=end+Math.round(ending.durationSeconds*fps);
   await draft.insertGap({seconds:finalFrame/fps});
-  await draft.fillResource({resource:project.resource(soundtrack.resourceId),only:'sound',over:await draft.rangeAtFrames(0,end)});
+  await draft.fillResource({resource:project.resource(soundtrack.resourceId),only:'sound',over:await draft.rangeAtFrames(0,1326)});
   const fresh = async id => {
     const clips = await draft.clips({trackScope:'all'});
     const clip = clips.find(c=>c.clipId===id);
@@ -165,10 +162,10 @@ async function authorRecap(selects, cfg, planCuts, listFiles) {
     if (!media.video || media.length*fps>=frames) return undefined;
     return {numerator:Math.max(1,Math.floor(media.length*fps)-1),denominator:frames};
   };
-  const place = async (media,start,stop,speed,withSound=false) => {
+  const place = async (media,start,stop,speed,withSound=false,sourceStartSeconds=0) => {
     const previous = new Set((await draft.clips({trackScope:'all'})).map(c=>c.clipId));
     await draft.overlayResource({resource:project.resource(media.id),over:await draft.rangeAtFrames(start,stop),
-      withSound,...(speed ? {playbackSpeed:speed} : {})});
+      withSound,sourceStartSeconds,...(speed ? {playbackSpeed:speed} : {})});
     const clip = (await draft.clips({trackScope:'all'})).find(c=>!previous.has(c.clipId)&&c.resourceId===media.id&&c.startFrame===start&&c.endFrame===stop);
     if (!clip) throw Error('The source could not cover its beat interval.');
     return clip.clipId;
@@ -176,15 +173,20 @@ async function authorRecap(selects, cfg, planCuts, listFiles) {
   const frameSize = (media,w,h) => Math.max(w/media.width,h/media.height);
   const fit = media => Math.min(1080/media.width,1920/media.height);
   const grade = async id => draft.applyEffectPreset({clip:await fresh(id),presetId:'look-bold',parameters:{amount:75}});
-  const cover = async (id,media,zoom) => {
-    const scale = zoom*frameSize(media,1080,1920)/fit(media);
-    if (scale>1.001) await draft.setClipTransform({clip:await fresh(id),scale:{x:scale,y:scale}});
-    await grade(id);
-  };
   for (const shot of plan) {
     const media=album.find(item=>item.id===shot.id);
-    const id=await place(media,shot.start,shot.end,speedFor(media,shot.end-shot.start));
-    await cover(id,media,shot.zoom);
+    const frames=shot.end-shot.start;
+    const closing=shot.start===plan[plan.length-1].start;
+    // A reused opener closes on a different moment when there is enough footage.
+    const offset=closing && media.video && media.id===opener.id ? Math.max(0,Math.floor(media.length*fps)-frames-1)/fps : 0;
+    const id=await place(media,shot.start,shot.end,speedFor(media,frames),false,offset);
+    // A newly placed resource is fit inside the canvas at its native aspect ratio.
+    // Even a portrait source can lose both people at its edges when forced to 9:16.
+    if (closing && !media.video) {
+      await draft.setClipTransform({clip:await fresh(id),scaleKeys:[
+        {atSeconds:0,scale:1},{atSeconds:(frames-1)/fps,scale:.95}]});
+    }
+    await grade(id);
   }
   // End each album layer on the closing narration. Its letters then show the same full-frame opener beneath.
   const swapFrames=[208,220,232,242,251,258];
@@ -215,7 +217,7 @@ async function authorRecap(selects, cfg, planCuts, listFiles) {
   }
   await draft.addMotionGraphic({label:'Recap · spoken word cutouts',tsxCode:cfg.introProgram,
     parameters:{year:2026},editableParameters:[{key:'year',label:'Year',type:'number',defaultValue:2026,min:1000,max:9999,step:1}],
-    within:await draft.rangeAtFrames(0,openingEnd-12)});
+    within:await draft.rangeAtFrames(0,282)});
   await draft.addMotionGraphic({label:'Recap title',tsxCode:cfg.titleProgram,
     parameters:{title:cfg.title},editableParameters:[{key:'title',label:'Title',type:'text',defaultValue:cfg.title}],
     within:await draft.rangeAtFrames(openingEnd,end)});

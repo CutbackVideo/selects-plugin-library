@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "recap-original-audio",
-  "version": "0.3.11-dots.2",
+  "version": "0.4.1-dots.1",
   "name": "2026 Recap · Original Audio",
   "summary": "Create a vertical photo recap and export it with the original audio by northernelg.",
   "status": "experimental",
@@ -27,7 +27,7 @@
     {
       "id": "album",
       "label": "Photos and videos",
-      "hint": "Choose your photos and videos. A five-second opener and four short motion clips work well. Photos alone work, too.",
+      "hint": "Choose a 6-second opening, four short moments, 27 photos and a 3-second closing video that keeps moving after the music. Keep original proportions. Smaller or photo-only albums work too.",
       "accepts": [
         "image",
         "video"
