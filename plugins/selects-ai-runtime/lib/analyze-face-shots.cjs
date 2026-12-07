@@ -1,4 +1,5 @@
 "use strict";
+const { unassignedFaceCards, appendUnassignedCards } = require("./unassigned-face-cards.cjs");
 const { groupFaceAppearances } = require("./face-appearances.cjs");
 const { groupFacePortraits } = require("./group-face-portraits.cjs");
 const { recoverClipFaceCoverage } = require("./recover-clip-face-coverage.cjs");
@@ -32,13 +33,14 @@ async function analyzeFaceShots(input, evidence, services) {
   for (const end of boundaries) {
     const {seen} = await shotEvidence(first,end);
     const clock = shotFrames(times, first, end);
-    const appearances = groupFaceAppearances(seen, clock);
+    const unassigned = [];
+    const appearances = groupFaceAppearances(seen, clock, unassigned);
     // Portrait sampling and person IDs belong to the entire clip.
     for (const appearance of appearances) {
       appearance.first += first;
       portraits.push(appearance);
     }
-    shots.push({ first, end, appearances });
+    shots.push({ first, end, appearances, unassigned });
     first = end;
   }
   const sameShotLinks = new Map();
@@ -49,7 +51,8 @@ async function analyzeFaceShots(input, evidence, services) {
     ...(starts.length && { shotStarts: starts }),
     appearances: [], observedFaceBoxes: [],
   };
-  for (const { first, end, appearances } of shots) {
+  const cards = [];
+  for (const { first, end, appearances, unassigned } of shots) {
     signal.throwIfAborted();
     const {seen,coverage} = await shotEvidence(first,end);
     const clock = shotFrames(times,first,end);
@@ -64,6 +67,9 @@ async function analyzeFaceShots(input, evidence, services) {
     const recovered = await recoverClipFaceCoverage({
       appearances, observations: seen, sourceTimes: clock, source, confirmsIdentity, sameShotLinks,
     }, track, signal);
+    for (const card of unassignedFaceCards(unassigned, appearances, recovered, seen, clock, width, height)) {
+      cards.push({ ...card, first: card.first + first, portraitFrame: card.portraitFrame + first });
+    }
     const independent = independentFaceCoverage(coverage, seen, clock);
     const shot = { ...recovered, fps, frames: end - first,
       observedFaceBoxes: boxes,
@@ -76,6 +82,7 @@ async function analyzeFaceShots(input, evidence, services) {
       for (const span of spans) output.push(toClipSpan(span, first));
     }
   }
+  await appendUnassignedCards(result.appearances, cards, readPictures, signal);
   matchFaceSubjects(result.appearances, input.analysis.references ?? []);
   return result;
 }

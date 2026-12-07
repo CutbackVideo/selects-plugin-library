@@ -1,6 +1,8 @@
 "use strict";
 const { faceBoxOverlap } = require("./clip-face-analysis.cjs");
 
+const { portraitIndex } = require("./unassigned-face-cards.cjs");
+
 // YuNet scores and the small-face cutoff are in its 640px letterboxed input.
 const SMALL_FACE_SCORE = 0.4;
 const STRONG_FACE_SCORE = 0.8;
@@ -8,13 +10,19 @@ const SMALL_FACE_MAX_EDGE = 32;
 function normalizeFaceSamples(samples, width, height) {
   const scale = Math.min(1, 640 / Math.max(width, height));
   return samples.map((faces) =>
-    faces.map(({ box: { xmin, ymin, xmax, ymax }, score, coverageOnly, priorBox, priorTime, interpolated }) => {
+    faces.map(({ box: { xmin, ymin, xmax, ymax }, score, coverageOnly, priorBox, priorTime, interpolated, landmarks }) => {
       const small =
         Math.max(xmax - xmin, ymax - ymin) * scale <= SMALL_FACE_MAX_EDGE;
       return {
         box: [xmin / width, ymin / height, xmax / width, ymax / height],
         score,
         primary: !coverageOnly,
+        // For an otherwise unassigned track, require resolved features on
+        // the face itself before using it as a selectable portrait.
+        portraitMeasurement: !coverageOnly && !interpolated && score >= 0.65 &&
+          landmarks?.length === 5 && landmarks[1].x - landmarks[0].x >=
+            Math.max(6, (xmax - xmin) / 6) &&
+          landmarks[2].x > xmin && landmarks[2].x < xmax,
         ...(interpolated && { interpolated: true }),
         ...(priorBox && { priorBox, priorTime }),
         cardCandidate:
@@ -153,7 +161,7 @@ function shortFaceGapCoverage(tracks, sourceTimes, confirmsIdentity) {
   return { verified, coverageOnly };
 }
 // Form contiguous observations before using portrait evidence across gaps.
-function groupFaceAppearances(samples, sourceTimes) {
+function groupFaceAppearances(samples, sourceTimes, unassigned) {
   const tracks = [];
   let previous = [];
   for (const [frame, faces] of samples.entries()) {
@@ -185,7 +193,12 @@ function groupFaceAppearances(samples, sourceTimes) {
     // Follow a measured face through changes in size and detector confidence.
     // Lower-confidence large faces can extend an established track, but
     // cannot establish an identity without a card-quality observation.
-    if (!observations.some(o => o.cardCandidate)) continue;
+    const eligible = observations.some(o => o.cardCandidate);
+    if (!eligible || (!confirmed && !observations.some(o => o.score >= STRONG_FACE_SCORE))) {
+      if (unassigned && portraitIndex(observations, sourceTimes, first) >= 0)
+        unassigned.push({first, observations});
+      continue;
+    }
     let run;
     for (const [i, observation] of observations.entries()) {
       if (!confirmed && observation.score < STRONG_FACE_SCORE) {

@@ -32,7 +32,7 @@ function edgeOf(track, direction, times) {
 
 // Require both moving track edges and a unique detector measurement on every
 // intervening picture. Use the measured boxes for coverage without changing identity.
-function measuredFaceGaps(tracks, observations, times, sameShotLinks) {
+function measuredFaceGaps(tracks, observations, times, sameShotLinks, standalone) {
   const starts = new Map(),
     ends = [];
   const occupied = new Map();
@@ -72,6 +72,9 @@ function measuredFaceGaps(tracks, observations, times, sameShotLinks) {
       if (times[f] === times[f - 1]) continue;
       for (const right of starts.get(f) ?? []) {
         if (!pictures) continue;
+        const owner = standalone?.has(left.track) ? left.track :
+          standalone?.has(right.track) ? right.track : undefined;
+        if (standalone && pictures !== 1) continue;
         // One missing source picture between observations of the same person.
         // Both track ends must predict the same face, and a unique measured
         // face must corroborate it. The measured box can shift on a profile.
@@ -81,6 +84,7 @@ function measuredFaceGaps(tracks, observations, times, sameShotLinks) {
           faceBoxOverlap(left.prediction, right.prediction) >= 0.65;
         const minOverlap = corroborated ? 0.2 : 0.3;
         const boxes = [];
+        let centeredMeasurement = false;
         for (let k = first; k < f; k++) {
           const w =
             (times[k] - times[left.frame]) / (times[f] - times[left.frame]);
@@ -99,25 +103,29 @@ function measuredFaceGaps(tracks, observations, times, sameShotLinks) {
             )
               ? primary
               : nearby;
+          if (hits.length !== 1) break;
+          const overlap = faceBoxOverlap(hits[0].box, predicted);
           if (
-            hits.length !== 1 ||
-            faceBoxOverlap(hits[0].box, predicted) <
-              (corroborated ? minOverlap : 0.4) ||
+            overlap < (corroborated ? minOverlap : 0.4) ||
             occupied
               .get(k)
               ?.some((box) => faceBoxOverlap(box, hits[0].box) > 0.2)
           )
             break;
+          centeredMeasurement = hits[0].score >= 0.65 && overlap >= 0.65;
           boxes.push(hits[0].box);
         }
+        // A single real sighting centered between both ends also supports
+        // acceleration. Both one-sided predictions must still overlap it.
+        const edgeOverlap = owner && centeredMeasurement ? 0.2 : 0.3;
         if (
           boxes.length !== f - first ||
           (!corroborated &&
-            (faceBoxOverlap(left.prediction, boxes[0]) < 0.3 ||
-              faceBoxOverlap(right.prediction, boxes.at(-1)) < 0.3))
+            (faceBoxOverlap(left.prediction, boxes[0]) < edgeOverlap ||
+              faceBoxOverlap(right.prediction, boxes.at(-1)) < edgeOverlap))
         )
           continue;
-        const gap = { left, right, first, boxes };
+        const gap = { left, right, first, boxes, owner };
         forward.set(left, forward.has(left) ? null : gap);
         reverse.set(right, reverse.has(right) ? null : gap);
       }
@@ -126,9 +134,9 @@ function measuredFaceGaps(tracks, observations, times, sameShotLinks) {
   }
   const spans = [];
   for (const gap of forward.values())
-    if (gap && reverse.get(gap.right) === gap)
+    if (gap && reverse.get(gap.right) === gap && (!standalone || gap.owner))
       spans.push({
-        person: gap.left.person,
+        ...(standalone ? { owner: gap.owner } : { person: gap.left.person }),
         first: gap.first,
         boxes: gap.boxes,
       });

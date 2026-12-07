@@ -257,3 +257,49 @@ it("continues an established card only when motion and measured position agree a
   assert.equal(group(next(0.402, 0.485), [0, 0.04, 0.08])[0].boxes.length, 2);
   assert.equal(group(neighbor, [0.04, 0.04, 0.08])[0].boxes.length, 2);
 });
+
+it("makes a separate card for a measured profile without weakening an established identity", async () => {
+  const { unassignedFaceCards, appendUnassignedCards } = require("../lib/unassigned-face-cards.cjs");
+  const profile = {
+    ...face(0.72, 90),
+    landmarks: [
+      { x: 120, y: 130 }, { x: 142, y: 130 }, { x: 143, y: 148 },
+      { x: 134, y: 166 }, { x: 146, y: 166 },
+    ],
+  };
+  const known = { ...face(0.91), box: { xmin: 400, ymin: 100, xmax: 450, ymax: 160 } };
+  const times = [0, 0, 0.04, 0.08];
+  const rows = normalizeFaceSamples(times.map(() => [profile, known]), 960, 540);
+  const candidates = [];
+  const established = groupFaceAppearances(rows, times, candidates);
+  assert.equal(established.length, 1);
+  assert.equal(candidates.length, 1);
+  const recovered = { appearances: established };
+  const cards = unassignedFaceCards(candidates, established, recovered, rows, times, 960, 540);
+  assert.equal(cards.length, 1);
+  const { boxes, portraitBox } = cards[0];
+  assert.deepEqual(boxes, rows.map(row => row[0].box));
+  async function* pictures(frames) {
+    assert.equal(frames.length, 1);
+    yield [frames[0], { portrait: async box => {
+      assert.equal(box, portraitBox);
+      return { image: "thumbnail", feature: "signature" };
+    }}];
+  }
+  await appendUnassignedCards(established, cards, pictures, new AbortController().signal);
+  assert.equal(established[1].person, 1);
+  assert.equal(established[1].portrait, "thumbnail");
+  assert.equal(established[1].independentCard, true);
+  assert.equal(established[1].thumbnailFeature, undefined);
+
+  function unassigned(frames, clock) {
+    const candidates = [];
+    groupFaceAppearances(normalizeFaceSamples(frames, 960, 540), clock, candidates);
+    return candidates.length;
+  }
+  assert.equal(unassigned([[profile], [profile]], [0, 0]), 0);
+  assert.equal(unassigned([[profile], [{ ...profile, interpolated: true }]], [0, 0.04]), 0);
+  assert.equal(unassigned([[profile], [{ ...profile, score: 0.45 }], [profile]], [0, 0.04, 0.08]), 0);
+  const ear = { ...profile, landmarks: profile.landmarks.map(p => ({ ...p, x: 142 })) };
+  assert.equal(unassigned([[ear], [ear], [ear]], [0, 0.04, 0.08]), 0);
+});

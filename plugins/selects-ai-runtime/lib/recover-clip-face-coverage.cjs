@@ -1,4 +1,5 @@
 "use strict";
+const { paddedFaceBox } = require("./clip-face-analysis.cjs");
 const {
   assignAdjacentFaceGuards,
 } = require("./assign-adjacent-face-guards.cjs");
@@ -45,17 +46,7 @@ async function recoverClipFaceCoverage(
     appearances,
   );
   // Expand the effect bounds after portraits and identity comparisons use the raw boxes.
-  const margin = (Math.max(width, height) / 640) * 8;
-  const expand = ([x, y, r, b]) => {
-    const dx = Math.min((r - x) / 2, margin / width);
-    const dy = Math.min((b - y) / 2, margin / height);
-    return [
-      Math.max(0, x - dx),
-      Math.max(0, y - dy),
-      Math.min(1, r + dx),
-      Math.min(1, b + dy),
-    ];
-  };
+  const expand = box => paddedFaceBox(box, width, height);
   const expandSpan = (span) => ({
     first: span.first,
     boxes: span.boxes.map(expand),

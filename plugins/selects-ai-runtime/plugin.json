@@ -38,6 +38,7 @@
     "lib/dense-faces.cjs",
     "lib/errors.cjs",
     "lib/face-appearances.cjs",
+    "lib/unassigned-face-cards.cjs",
     "lib/face-coverage-only.cjs",
     "lib/face-coverage.cjs",
     "lib/face-motion-field.cjs",
