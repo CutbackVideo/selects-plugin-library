@@ -4,20 +4,31 @@
 // @icon music
 import React from "react";
 
-function makePlan(photos, opening) {
+function makePlan(photos, opening, motion = []) {
   // First visible frames in the 60 fps reference, including its opening shot.
   const starts = [0,294,324,354,384,414,446,474,504,534,564,595,625,655,684,714,745,776,
                   805,835,865,895,924,955,985,1015,1045,1075,1105,1135,1165,1195,1225,1255];
   const pool = Array.from(new Set(photos));
-  if (!pool.length) throw Error("Choose at least one photo.");
+  if (!pool.length && !opening) throw Error("Choose at least one photo.");
   const first = opening || pool[0];
   const others = pool.filter(id => id !== first);
   const slots = starts.length - 1;
   const cycle = pool.includes(first) ? [...others, first] : others;
+  // Leave the longer final beat for a still. Space motion through the body even if ZIP names cluster.
+  const moving = motion.slice(0, Math.max(4, slots - pool.length));
+  const motionSlots = new Map(moving.map((id, index) =>
+    [moving.length > slots / 2 ? Math.floor(index * (slots - 1) / moving.length) : Math.round((index + 1) * (slots - 1) / (moving.length + 1)), id]));
+  const fill = others.length >= slots - moving.length ? others : cycle.length ? cycle : [first];
+  const stillSlots = slots - moving.length;
   const ids = [first];
+  let still = 0;
   for (let i = 0; i < slots; i++) {
-    if (others.length >= slots) ids.push(others[Math.round(i * (others.length - 1) / (slots - 1))]);
-    else ids.push(cycle[i % cycle.length]);
+    if (motionSlots.has(i)) ids.push(motionSlots.get(i));
+    else {
+      const index = fill.length > stillSlots ? Math.round(still * (fill.length - 1) / (stillSlots - 1)) : still % fill.length;
+      ids.push(fill[index]);
+      still++;
+    }
   }
   let zoom = 1;
   return ids.map((id, i) => {
@@ -132,8 +143,9 @@ async function authorRecap(selects, cfg, planCuts, listFiles) {
   if (!album.length) throw Error('Choose at least one photo or video.');
   const videos = album.filter(item=>item.video);
   const opener = videos.find(item=>item.length>=4.9) ?? videos[0] ?? album[0];
-  const montage = opener.video && album.some(item=>!item.video) ? album.filter(item=>item.id!==opener.id) : album;
-  const plan = planCuts(montage.map(item=>item.id),opener.id);
+  const stills = album.filter(item=>!item.video);
+  const motion = stills.length ? videos.filter(item=>item.id!==opener.id).map(item=>item.id) : [];
+  const plan = planCuts((stills.length ? stills : album).map(item=>item.id),opener.id,motion);
   const draft = await project.createDraft({name:'2026 Recap · Original Audio'});
   await draft.setSettings({frameRate:'60/1',frameSize:{width:1080,height:1920}});
   const {fps} = await draft.meta();

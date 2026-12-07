@@ -6,7 +6,9 @@ description: Build an editable vertical year-in-review for the original 2026 rec
 
 Open Video templates, choose Recreate and select a photo album. Videos can accompany the photos or fill the album on their own. The first video of at least 4.9 seconds opens the recap when available. The saved Draft has full-bleed pictures, straight cuts, and a small editable centered title. With enough photos, the template samples the album in order and uses a different picture for each cut. Smaller albums cycle through their photos on the same beats. A single photo alternates between two crops.
 
-Every photo and the optional opening video use the editable Bold filter at 75% intensity.
+With a mixed album, spread up to four short motion clips across the 33 montage beats. The target is one five-second opener, four 1–2-second clips and 29 stills. Hold a still on the final long beat.
+
+Every photo and video use the editable Bold filter at 75% intensity.
 
 The opening uses the selected album as live footage inside bold letterforms. AND, WITH and THAT appear on the narration. Each year digit lands in its own position as the narrator speaks the year. During the closing phrase, each window switches to its matching region of the opening shot while the letters hold their shape. Once the entire wordmark shows one continuous shot, the black matte fades away. The smaller montage title begins on the first photo cut.
 
