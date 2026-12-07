@@ -156,6 +156,7 @@ test("same-shot returns require independent clothing and unambiguous motion on b
   assert.deepEqual(links([before, after], {cut: 30}), []);
   assert.deepEqual(links([before, after], {colors: [red, green]}), []);
   assert.deepEqual(links([before, after], {embeddings: [[1,0],[0,1]]}), []);
+  assert.deepEqual(links([before, after], {embeddings: [[1,0],[.32,.947]]}), []);
   assert.deepEqual(links([before, after], {repeated: true}), []);
   assert.deepEqual(links([before, after, track(2,40,58,.006)]), []);
   assert.deepEqual(links([before, after, track(2,22,23)]), []);

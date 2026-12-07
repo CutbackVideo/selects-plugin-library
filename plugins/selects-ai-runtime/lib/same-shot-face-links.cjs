@@ -239,12 +239,10 @@ function sameShotFaceLinks(tracks, evidence, times, shotStarts) {
         longIn.set(after, (longIn.get(after) ?? 0) + 1);
       }
       const faceMatch = bestFaceMatch(before.features, after.features);
-      if (
-        before.features.length >= 2 &&
-        after.features.length >= 2 &&
-        faceMatch < 0.25
-      )
-        continue;
+      // With usable portraits on both sides, clothing cannot override a weak
+      // face match. Multiple independent portraits use the normal group cutoff.
+      const samples = Math.min(before.features.length, after.features.length);
+      if (samples && faceMatch < (samples >= 2 ? 0.5 : 0.4)) continue;
       // In profile the neck sample may fall on the background. Use a lower
       // chest sample under changing light only with independent face support.
       if (
