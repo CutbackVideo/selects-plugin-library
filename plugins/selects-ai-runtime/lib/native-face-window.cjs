@@ -6,6 +6,10 @@ const { faceBoxOverlap } = require("./clip-face-analysis.cjs");
 const { decodeFrames } = require("./video.cjs");
 const { faceParameters, sampleSelector } = require("./face-sampling.cjs");
 
+const { facePatch, previousFaceBoxes } = require("./measured-face-motion.cjs");
+
+const { measureMissingFaces, detectFaceInCrop, side } = require("./face-gap-crop.cjs");
+
 function scaleFace(row, width, height) {
   if (!Array.isArray(row) || row.length !== 16 || !row.every(Number.isFinite)) {
     throw Error("Invalid face measurement");
@@ -51,7 +55,7 @@ function interpolateFaces(left, right, weight) {
   });
 }
 
-function openWorker(size, model, signal) {
+function openWorker(size, model, signal, withPatches = true) {
   const exe = path.join(__dirname, "../native/bin/selects-nanotrack" + (process.platform === "win32" ? ".exe" : ""));
   const worker = startTool(exe, ["--detect-faces", size.width, size.height, model.length].map(String), { signal, stdin: true });
   const { stdin, stdout } = worker.child;
@@ -71,6 +75,7 @@ function openWorker(size, model, signal) {
       }
       const measured = JSON.parse(value).map(row => scaleFace(row, width, height)).filter(Boolean);
       const primary = measured.filter(face => !face.coverageOnly);
+      if (withPatches) for (const face of primary) face.patch = facePatch(rgb, size.width, size.height, face.box);
       return primary.concat(measured.filter(face => face.coverageOnly &&
         !primary.some(other => faceBoxOverlap(other.box, face.box) > .37)));
     },
@@ -84,23 +89,36 @@ function openWorker(size, model, signal) {
 
 // Keep the requested sample clock. Measure the ends of a short span and
 // measure its middle too when two real detections disagree about the faces.
-function adaptiveSamples(detect, display, cutBetween) {
+function adaptiveSamples(detect, display, cutBetween, detectCrop) {
   const samples = [];
   const interior = [];
-  let previous;
+  let previous, older;
 
-  async function measure({ sample, rgb }) {
+  async function measure(picture) {
+    const { sample, rgb } = picture;
     const faces = await detect(rgb);
     sample.faces = faces.map(display);
-    return { time: sample.sourceTimeSeconds, faces };
+    picture.faces = faces;
+    picture.time = sample.sourceTimeSeconds;
+    return picture;
   }
 
-  function fill(left, right, pictures) {
+  async function fill(left, right, pictures) {
+    if (!pictures.length) return;
     const duration = right.time - left.time;
-    if (duration <= 0 || duration > 0.251 || cutBetween(left.time, right.time)) return;
+    const associations = interpolateFaces(left.faces, right.faces, 0.5);
+    // In a crowd a one-to-one match at both ends can still hide a person
+    // entering between samples. Measure those pictures, as well as any gap
+    // where interpolation would drop an observation or cross a shot change.
+    if (duration <= 0 || duration > 0.251 || cutBetween(left.time, right.time) ||
+        Math.max(left.faces.length, right.faces.length) >= 3 ||
+        associations.length !== left.faces.length || associations.length !== right.faces.length) {
+      for (const picture of pictures) await measure(picture);
+      return;
+    }
     for (const { sample } of pictures) {
       const weight = (sample.sourceTimeSeconds - left.time) / duration;
-      sample.faces = interpolateFaces(left.faces, right.faces, weight).map(display);
+      sample.faces = interpolateFaces(left.faces, right.faces, weight).map(face => ({ ...display(face), interpolated: true }));
     }
   }
 
@@ -121,10 +139,34 @@ function adaptiveSamples(detect, display, cutBetween) {
       if (crossesCut || associated.length !== previous.faces.length || associated.length !== current.faces.length) {
         const middle = Math.floor(interior.length / 2);
         const midpoint = await measure(interior[middle]);
-        fill(previous, midpoint, interior.slice(0, middle));
-        fill(midpoint, current, interior.slice(middle + 1));
+        await fill(previous, midpoint, interior.slice(0, middle));
+        await fill(midpoint, current, interior.slice(middle + 1));
       } else {
-        fill(previous, current, interior);
+        await fill(previous, current, interior);
+      }
+    }
+    if (previous) {
+      let before = previous;
+      for (const after of [...interior, picture]) {
+        if (older && detectCrop && after.sample.sourceTimeSeconds - older.sample.sourceTimeSeconds <= .12 &&
+            !cutBetween(older.sample.sourceTimeSeconds, after.sample.sourceTimeSeconds)) {
+          const added = await measureMissingFaces(older, before, after, detectCrop);
+          for (const face of added) {
+            before.faces.push(face);
+            before.sample.faces.push(display(face));
+          }
+        }
+        if (before.faces && after.faces &&
+            after.sample.sourceTimeSeconds - before.sample.sourceTimeSeconds <= 0.15 &&
+            !cutBetween(before.sample.sourceTimeSeconds, after.sample.sourceTimeSeconds)) {
+          const hints = previousFaceBoxes(before.faces.filter(f => !f.coverageOnly), after.faces.filter(f => !f.coverageOnly));
+          after.faces.forEach((face, i) => {
+            const priorBox = hints.get(face);
+            if (priorBox) Object.assign(after.sample.faces[i], { priorBox, priorTime: before.sample.sourceTimeSeconds });
+          });
+        }
+        older = before;
+        before = after;
       }
     }
     interior.length = 0;
@@ -134,7 +176,10 @@ function adaptiveSamples(detect, display, cutBetween) {
 }
 
 function nativeFaceWindows(input, config, shots, signal) {
-  let worker, size, unavailable = false;
+  let worker, cropWorker, size, unavailable = false, cropUnavailable = false;
+  async function closeWorkers() {
+    await Promise.all([worker?.close(), cropWorker?.close()]);
+  }
   const frameOf = time => Math.ceil((time - input.sourceRange.startSeconds - 1e-6) * input.analysis.fps);
   function cutBetween(from, to) {
     // The lookahead can place a cut two source pictures before the last observed one.
@@ -152,10 +197,28 @@ function nativeFaceWindows(input, config, shots, signal) {
       size = { width: w, height: h };
       worker = openWorker(size, await model(), signal);
     }
+    async function detectCrop(rgb, box) {
+      if (cropUnavailable) return;
+      try {
+        const hit = await detectFaceInCrop(rgb, size, video, box, async pixels => {
+          cropWorker ??= openWorker({ width: side, height: side }, await model(), signal, false);
+          return cropWorker.detect(pixels, side, side);
+        });
+        if (hit) hit.patch = facePatch(rgb, w, h, hit.box);
+        return hit;
+      }
+      catch (error) {
+        signal.throwIfAborted();
+        cropUnavailable = true;
+        await cropWorker?.close();
+        cropWorker = undefined;
+        process.stderr.write("Face crop detector unavailable. Continuing with full-frame detections.\n");
+      }
+    }
     const selected = sampleSelector(faceParameters(request));
     const pending = [];
     const { samples, consume } = adaptiveSamples(
-      rgb => worker.detect(rgb, width, height), face => displayFace(face, width, height), cutBetween,
+      rgb => worker.detect(rgb, width, height), face => displayFace(face, width, height), cutBetween, detectCrop,
     );
     for await (const picture of decodeFrames(config, request, video, signal, () => {}, {
       decoderWaitMs: 0, decodedFrames: 0,
@@ -178,12 +241,12 @@ function nativeFaceWindows(input, config, shots, signal) {
       catch (error) {
         signal.throwIfAborted();
         unavailable = true;
-        await worker?.close();
-        worker = undefined;
+        await closeWorkers();
+        worker = cropWorker = undefined;
         process.stderr.write("Native face detector unavailable. Resuming dense face detection.\n");
       }
     },
-    async close() { await worker?.close(); },
+    close: closeWorkers,
   };
 }
 module.exports = { nativeFaceWindows, interpolateFaces, adaptiveSamples };

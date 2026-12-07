@@ -8,6 +8,6 @@ function faceBoxOverlap(a, b) {
     ((a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - area)
   );
 }
-const FACE_DETECTION_VERSION = 29;
+const FACE_DETECTION_VERSION = 30;
 
 module.exports = { faceBoxOverlap, FACE_DETECTION_VERSION };

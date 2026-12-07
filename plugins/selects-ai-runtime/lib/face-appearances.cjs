@@ -8,12 +8,15 @@ const SMALL_FACE_MAX_EDGE = 32;
 function normalizeFaceSamples(samples, width, height) {
   const scale = Math.min(1, 640 / Math.max(width, height));
   return samples.map((faces) =>
-    faces.map(({ box: { xmin, ymin, xmax, ymax }, score, coverageOnly }) => {
+    faces.map(({ box: { xmin, ymin, xmax, ymax }, score, coverageOnly, priorBox, priorTime, interpolated }) => {
       const small =
         Math.max(xmax - xmin, ymax - ymin) * scale <= SMALL_FACE_MAX_EDGE;
       return {
         box: [xmin / width, ymin / height, xmax / width, ymax / height],
         score,
+        primary: !coverageOnly,
+        ...(interpolated && { interpolated: true }),
+        ...(priorBox && { priorBox, priorTime }),
         cardCandidate:
           !coverageOnly &&
           (score >= STRONG_FACE_SCORE || (small && score >= SMALL_FACE_SCORE)),
@@ -31,13 +34,14 @@ function preferredMatch(matches) {
     ? best
     : undefined;
 }
-function matchAdjacentFaces(previous, observations) {
+function matchAdjacentFaces(previous, observations, previousTime) {
   const matchesByTrack = new Map();
-  const matchesByObservation = observations.map(({ box }) => {
+  const matchesByObservation = observations.map(({ box, priorBox, priorTime }) => {
     const matches = [];
     for (const track of previous) {
       const lastBox = track.observations[track.observations.length - 1].box;
-      const overlapScore = faceBoxOverlap(lastBox, box);
+      const aligned = priorBox && priorTime === previousTime;
+      const overlapScore = faceBoxOverlap(lastBox, aligned ? priorBox : box);
       if (!Number.isFinite(overlapScore) || overlapScore < 0.3) continue;
       const match = { track, overlap: overlapScore };
       matches.push(match);
@@ -137,8 +141,8 @@ function groupFaceAppearances(samples, sourceTimes) {
   const tracks = [];
   let previous = [];
   for (const [frame, faces] of samples.entries()) {
-    const observations = faces.filter((face) => face.cardCandidate);
-    const matches = matchAdjacentFaces(previous, observations);
+    const observations = faces.filter((face) => face.primary ?? face.cardCandidate);
+    const matches = matchAdjacentFaces(previous, observations, sourceTimes[frame - 1]);
     previous = observations.map((observation, i) => {
       const prior = matches[i];
       if (prior) {
@@ -162,6 +166,10 @@ function groupFaceAppearances(samples, sourceTimes) {
           sourceTimes[first + i] > sourceTimes[first] &&
           sourceTimes[first + i] < lastTime,
       );
+    // Follow a measured face through changes in size and detector confidence.
+    // Lower-confidence large faces can extend an established track, but
+    // cannot establish an identity without a card-quality observation.
+    if (!observations.some(o => o.cardCandidate)) continue;
     let run;
     for (const [i, observation] of observations.entries()) {
       if (!confirmed && observation.score < STRONG_FACE_SCORE) {

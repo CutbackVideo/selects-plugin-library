@@ -14,3 +14,14 @@ test('retries unavailable and failed tracks and observes cancellation',async()=>
  assert.equal(await track(req,c.signal),null);await assert.rejects(track(req,c.signal),/failed/);assert.deepEqual(await track(req,c.signal),{});
  c.abort();await assert.rejects(track(req,c.signal),{name:'AbortError'});assert.equal(calls,3);
 });
+
+test("uses zero motion only inside a verified final held picture", async () => {
+  const { faceMotionField } = require("../lib/face-motion-field.cjs");
+  const input = { analysis:{fps:60,frameCount:60}, sourceRange:{startSeconds:0,endSeconds:1} };
+  const field = faceMotionField(input, "", "", new AbortController().signal, () => ({time:.85,end:1}));
+  const request = {fps:60,frameCount:3,region:{x:.2,y:.3,width:.1,height:.2}};
+  try {
+    assert.deepEqual((await field.follow(.9,request)).offsets,Array(12).fill(0));
+    assert.equal(await field.follow(50/60,request), undefined);
+  } finally { await field.close(); }
+});

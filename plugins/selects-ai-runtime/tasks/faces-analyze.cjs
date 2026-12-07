@@ -105,7 +105,7 @@ async function analyze(request, config, outputDir, signal, emitProgress) {
       ((r, w, h) => cache.frameAligned && frameFile.indexFor(r, w, h)),
   );
   const nativeDetector = nativeFaceWindows(input, config, shots, signal);
-  const sharedMotion = faceMotionField(input, config.tools.ffmpeg, scratch, signal);
+  const sharedMotion = faceMotionField(input, config.tools.ffmpeg, scratch, signal, () => windows.at(-1)?.video.lastPicture);
   let recognizer, detector, modelBytes;
   try {
     recognizer = await createVerifiedModelSession(ort, config.models.sface, {
@@ -153,7 +153,7 @@ async function analyze(request, config, outputDir, signal, emitProgress) {
         });
         if (samples) {
           mergeFaceCoverage(samples, await (coverage ?? readFaceCoverage(req.input, signal)));
-          return { samples, frameSize: { width, height },
+          return { samples, lastPicture: video.lastPicture, frameSize: { width, height },
             model: { id: "yunet-2023mar", sha256: YUNET_MODEL_SHA256 } };
         }
         detector ??= await openFaceDetector(ort, config);
@@ -185,9 +185,8 @@ async function analyze(request, config, outputDir, signal, emitProgress) {
             }
           },
         });
-        return JSON.parse(
-          await fs.readFile(path.join(scratch, "faces.json"), "utf8"),
-        );
+        const result = JSON.parse(await fs.readFile(path.join(scratch, "faces.json"), "utf8"));
+        return { ...result, lastPicture: video.lastPicture };
       },
       async *readPictures(frames) {
         if (

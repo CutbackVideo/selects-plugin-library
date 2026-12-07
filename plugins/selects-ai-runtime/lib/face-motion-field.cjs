@@ -8,18 +8,25 @@ const { startTool } = require("./process.cjs");
 const MAX_BYTES = 128 * 1024 * 1024;
 const FREE_RESERVE = 256 * 1024 * 1024;
 
-function faceMotionField(input, ffmpeg, scratch, signal) {
+function faceMotionField(input, ffmpeg, scratch, signal, lastPicture = () => undefined) {
   const {fps, frameCount} = input.analysis;
   let ready, file;
   const reads = new Map();
-  async function prepare(width, height) {
+  function movingFrames() {
+    const held = lastPicture(), start = input.sourceRange.startSeconds;
+    if (!held || input.sourceRange.endSeconds > held.end + 1e-6 ||
+        start + (frameCount - 1) / fps >= held.end) return frameCount;
+    const firstHeld = Math.max(0, Math.ceil((held.time - start - 1e-6) * fps));
+    return firstHeld < frameCount - 1 ? firstHeld : frameCount;
+  }
+  async function prepare(width, height, count) {
     const scale = Math.min(1, 288 / Math.max(width, height));
     const w = Math.max(8, 2 * Math.round(width * scale / 2));
     const h = Math.max(8, 2 * Math.round(height * scale / 2));
     const cols = Math.floor((w + 1) / 4), rows = Math.floor((h + 1) / 4);
     const stride = cols * rows * 4;
-    const bytes = (frameCount - 1) * stride * 2;
-    if (frameCount < 2 || bytes > MAX_BYTES || !bytes) return;
+    const bytes = (count - 1) * stride * 2;
+    if (count < 2 || bytes > MAX_BYTES || !bytes) return;
     const space = await fs.statfs(scratch);
     if (space.bavail * space.bsize < bytes + FREE_RESERVE) return;
     const cancel = new AbortController(), active = AbortSignal.any([signal, cancel.signal]);
@@ -31,10 +38,10 @@ function faceMotionField(input, ffmpeg, scratch, signal) {
       const decoder = startTool(ffmpeg, ["-nostdin", "-loglevel", "error", "-threads", "2",
         "-protocol_whitelist", "file,pipe", "-format_whitelist", "mov,matroska,webm,avi,mpegts,mxf", ...(seek ? ["-ss", String(seek)] : []), "-i", input.source.path, "-map", "0:v:0", "-an", "-sn", "-dn",
         "-vf", `setpts=${clock},fps=${fps}:start_time=0:round=up,scale=${w}:${h}:flags=bilinear`,
-        "-frames:v", String(frameCount), "-pix_fmt", "gray", "-f", "rawvideo", "pipe:1"], {signal: active});
+        "-frames:v", String(count), "-pix_fmt", "gray", "-f", "rawvideo", "pipe:1"], {signal: active});
       jobs.push(decoder.completed);
       const worker = path.join(__dirname, "../native/bin/selects-nanotrack" + (process.platform === "win32" ? ".exe" : ""));
-      const field = startTool(worker, ["--motion-field", String(w), String(h), String(frameCount)], {signal:active, stdin:true});
+      const field = startTool(worker, ["--motion-field", String(w), String(h), String(count)], {signal:active, stdin:true});
       jobs.push(field.completed);
       const name = path.join(scratch, "face-motion.bin");
       // A Windows child can close its stdin handle after consuming the last
@@ -51,7 +58,7 @@ function faceMotionField(input, ffmpeg, scratch, signal) {
           bytesSent += chunk.length;
         }
         input.end();
-        if (bytesSent !== w * h * frameCount) throw Error("Incomplete motion input");
+        if (bytesSent !== w * h * count) throw Error("Incomplete motion input");
       }
       jobs.push(sendFrames(),
         pipeline(field.child.stdout, createWriteStream(name, {flags:"wx"}), {signal:active}));
@@ -87,7 +94,15 @@ function faceMotionField(input, ffmpeg, scratch, signal) {
     const editFrame = (startSeconds-input.sourceRange.startSeconds)*fps;
     const origin = Math.round(editFrame), count = request.frameCount;
     if (Math.abs(editFrame - origin) > 1e-5 || origin < 0 || origin + count > frameCount) return;
-    ready ??= prepare(request.displayWidth, request.displayHeight).catch(error => {
+    // The renderer holds the last verified source picture. A missing tail
+    // in the fps decoder must not discard motion for the entire clip.
+    const moving = movingFrames();
+    if (origin >= moving) {
+      signal.throwIfAborted();
+      return { offsets: Array(count * 4).fill(0), uncertain: [], lost: [], review: [] };
+    }
+    if (origin + count > moving) return; // The transition into the final picture needs the tracker.
+    ready ??= prepare(request.displayWidth, request.displayHeight, moving).catch(error => {
       signal.throwIfAborted();
       return undefined;
     });

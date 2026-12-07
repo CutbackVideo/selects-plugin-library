@@ -12,7 +12,7 @@ function faceBoxOverlap(a, b) {
     ((a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - area)
   );
 }
-const FACE_DETECTION_VERSION = 29;
+const FACE_DETECTION_VERSION = 30;
 
 module.exports = { faceBoxOverlap, FACE_DETECTION_VERSION };
   },
@@ -28,12 +28,15 @@ const SMALL_FACE_MAX_EDGE = 32;
 function normalizeFaceSamples(samples, width, height) {
   const scale = Math.min(1, 640 / Math.max(width, height));
   return samples.map((faces) =>
-    faces.map(({ box: { xmin, ymin, xmax, ymax }, score, coverageOnly }) => {
+    faces.map(({ box: { xmin, ymin, xmax, ymax }, score, coverageOnly, priorBox, priorTime, interpolated }) => {
       const small =
         Math.max(xmax - xmin, ymax - ymin) * scale <= SMALL_FACE_MAX_EDGE;
       return {
         box: [xmin / width, ymin / height, xmax / width, ymax / height],
         score,
+        primary: !coverageOnly,
+        ...(interpolated && { interpolated: true }),
+        ...(priorBox && { priorBox, priorTime }),
         cardCandidate:
           !coverageOnly &&
           (score >= STRONG_FACE_SCORE || (small && score >= SMALL_FACE_SCORE)),
@@ -51,13 +54,14 @@ function preferredMatch(matches) {
     ? best
     : undefined;
 }
-function matchAdjacentFaces(previous, observations) {
+function matchAdjacentFaces(previous, observations, previousTime) {
   const matchesByTrack = new Map();
-  const matchesByObservation = observations.map(({ box }) => {
+  const matchesByObservation = observations.map(({ box, priorBox, priorTime }) => {
     const matches = [];
     for (const track of previous) {
       const lastBox = track.observations[track.observations.length - 1].box;
-      const overlapScore = faceBoxOverlap(lastBox, box);
+      const aligned = priorBox && priorTime === previousTime;
+      const overlapScore = faceBoxOverlap(lastBox, aligned ? priorBox : box);
       if (!Number.isFinite(overlapScore) || overlapScore < 0.3) continue;
       const match = { track, overlap: overlapScore };
       matches.push(match);
@@ -157,8 +161,8 @@ function groupFaceAppearances(samples, sourceTimes) {
   const tracks = [];
   let previous = [];
   for (const [frame, faces] of samples.entries()) {
-    const observations = faces.filter((face) => face.cardCandidate);
-    const matches = matchAdjacentFaces(previous, observations);
+    const observations = faces.filter((face) => face.primary ?? face.cardCandidate);
+    const matches = matchAdjacentFaces(previous, observations, sourceTimes[frame - 1]);
     previous = observations.map((observation, i) => {
       const prior = matches[i];
       if (prior) {
@@ -182,6 +186,10 @@ function groupFaceAppearances(samples, sourceTimes) {
           sourceTimes[first + i] > sourceTimes[first] &&
           sourceTimes[first + i] < lastTime,
       );
+    // Follow a measured face through changes in size and detector confidence.
+    // Lower-confidence large faces can extend an established track, but
+    // cannot establish an identity without a card-quality observation.
+    if (!observations.some(o => o.cardCandidate)) continue;
     let run;
     for (const [i, observation] of observations.entries()) {
       if (!confirmed && observation.score < STRONG_FACE_SCORE) {
@@ -1816,6 +1824,134 @@ async function continueFaceCoverage(
 
 module.exports = { MAX_CONTINUATION_SECONDS, continueFaceCoverage };
   },
+  // --- lib/measured-face-gaps.cjs (embedded verbatim) ---
+  "lib/measured-face-gaps.cjs": function (module, exports, require) {
+"use strict";
+const { faceBoxOverlap } = require("./clip-face-analysis.cjs");
+
+function edgeOf(track, direction, times) {
+  const edge = direction > 0 ? track.boxes.length - 1 : 0;
+  const frame = track.first + edge,
+    next = frame + direction;
+  if (next < 0 || next >= times.length || times[next] === times[frame]) return;
+  let i = edge - direction;
+  while (
+    i >= 0 &&
+    i < track.boxes.length &&
+    times[track.first + i] === times[frame]
+  )
+    i -= direction;
+  if (i < 0 || i >= track.boxes.length) return;
+  const box = track.boxes[edge],
+    prior = track.boxes[i];
+  const step =
+    (times[next] - times[frame]) / (times[frame] - times[track.first + i]);
+  if (step > 2) return;
+  const dx = ((box[0] + box[2] - prior[0] - prior[2]) * step) / 2;
+  const dy = ((box[1] + box[3] - prior[1] - prior[3]) * step) / 2;
+  return {
+    frame,
+    box,
+    prediction: [box[0] + dx, box[1] + dy, box[2] + dx, box[3] + dy],
+    person: track.person,
+  };
+}
+
+// Require both moving track edges and a unique detector measurement on every
+// intervening picture. No box is invented, and the two person IDs stay separate.
+function measuredFaceGaps(tracks, observations, times) {
+  const starts = new Map(),
+    ends = [];
+  const occupied = new Map();
+  for (const track of tracks) {
+    const start = edgeOf(track, -1, times),
+      end = edgeOf(track, 1, times);
+    if (start) {
+      const row = starts.get(start.frame) ?? [];
+      row.push(start);
+      starts.set(start.frame, row);
+    }
+    if (end) ends.push(end);
+  }
+  if (!ends.length || !starts.size) return [];
+  // Only index occupied boxes in the short intervals we may restore.
+  for (const edge of ends) {
+    for (
+      let f = edge.frame + 1;
+      f < times.length && times[f] - times[edge.frame] <= 0.16;
+      f++
+    ) {
+      if (!occupied.has(f)) occupied.set(f, []);
+    }
+  }
+  for (const track of tracks)
+    track.boxes.forEach((box, i) => occupied.get(track.first + i)?.push(box));
+  const forward = new Map(),
+    reverse = new Map();
+  for (const left of ends) {
+    const first = left.frame + 1;
+    let pictures = 0;
+    for (
+      let f = first;
+      f < times.length && times[f] - times[left.frame] <= 0.16;
+      f++
+    ) {
+      if (times[f] === times[f - 1]) continue;
+      for (const right of starts.get(f) ?? []) {
+        if (!pictures) continue;
+        const boxes = [];
+        for (let k = first; k < f; k++) {
+          const w =
+            (times[k] - times[left.frame]) / (times[f] - times[left.frame]);
+          const predicted = left.box.map((x, i) => x + (right.box[i] - x) * w);
+          const nearby = observations[k].filter(
+            (o) => !o.interpolated && faceBoxOverlap(o.box, predicted) > 0.3,
+          );
+          const primary = nearby.filter((o) => o.primary);
+          const hits =
+            primary.length === 1 &&
+            nearby.every(
+              (o) =>
+                o === primary[0] ||
+                faceBoxOverlap(o.box, primary[0].box) >= 0.25,
+            )
+              ? primary
+              : nearby;
+          if (
+            hits.length !== 1 ||
+            faceBoxOverlap(hits[0].box, predicted) < 0.4 ||
+            occupied
+              .get(k)
+              ?.some((box) => faceBoxOverlap(box, hits[0].box) > 0.2)
+          )
+            break;
+          boxes.push(hits[0].box);
+        }
+        if (
+          boxes.length !== f - first ||
+          faceBoxOverlap(left.prediction, boxes[0]) < 0.3 ||
+          faceBoxOverlap(right.prediction, boxes.at(-1)) < 0.3
+        )
+          continue;
+        const gap = { left, right, first, boxes };
+        forward.set(left, forward.has(left) ? null : gap);
+        reverse.set(right, reverse.has(right) ? null : gap);
+      }
+      if (++pictures > 3) break;
+    }
+  }
+  const spans = [];
+  for (const gap of forward.values())
+    if (gap && reverse.get(gap.right) === gap)
+      spans.push({
+        person: gap.left.person,
+        first: gap.first,
+        boxes: gap.boxes,
+      });
+  return spans;
+}
+module.exports = { measuredFaceGaps };
+  },
   // --- lib/face-coverage-only.cjs (embedded verbatim) ---
   "lib/face-coverage-only.cjs": function (module, exports, require) {
 "use strict";
@@ -2621,6 +2757,7 @@ const {
   completeMotionVerifiedCoverage,
 } = require("./complete-motion-verified-coverage.cjs");
 const { continueFaceCoverage } = require("./continue-face-coverage.cjs");
+const { measuredFaceGaps } = require("./measured-face-gaps.cjs");
 const { shortFaceGapCoverage } = require("./face-appearances.cjs");
 const {
   packFaceCoverage,
@@ -2668,6 +2805,7 @@ async function recoverClipFaceCoverage(
     first: span.first,
     boxes: span.boxes.map(expand),
   });
+  const measuredGaps = measuredFaceGaps(appearances, observations, sourceTimes);
   const protectedGaps = shortGaps.coverageOnly.map(expandSpan);
   let tracked = appearances.map((appearance) => ({
     ...appearance,
@@ -2698,7 +2836,7 @@ async function recoverClipFaceCoverage(
       sourceTimes,
     );
   }
-  for (const span of shortGaps.verified) {
+  for (const span of [...shortGaps.verified, ...measuredGaps]) {
     const end = span.first + span.boxes.length;
     const alreadyTracked = tracked.some(
       (track) =>
@@ -4157,6 +4295,7 @@ async function analyzeFaces(
   const observations = [], samples = [],
     supplemental = [],
     times = [];
+  let previousWindowEnd;
   let width = 0,
     height = 0,
     model;
@@ -4164,7 +4303,11 @@ async function analyzeFaces(
     detectionWindows(input),
   )) {
     signal.throwIfAborted();
-    const data = await detect(range, coverage);
+    // With VFR, the picture still displayed at the new window's first tick
+    // may precede its nominal one-tick overlap. Decode from that known PTS.
+    const data = await detect(previousWindowEnd && previousWindowEnd.sourceTimeSeconds < range.startSeconds
+      ? { ...range, startSeconds: Math.max(0, previousWindowEnd.sourceTimeSeconds - 1e-6) }
+      : range, coverage);
     if (
       !data.samples.length ||
       (width &&
@@ -4182,20 +4325,25 @@ async function analyzeFaces(
         data.samples[cursor + 1].sourceTimeSeconds <= time + 1e-6
       )
         cursor++;
-      const sample = data.samples[cursor];
+      const decoded = data.samples[cursor];
+      const sample = decoded.sourceTimeSeconds === previousWindowEnd?.sourceTimeSeconds
+        ? previousWindowEnd : decoded;
       if (Math.abs(sample.sourceTimeSeconds - time) > 1.5 / fps) {
         // A VFR source keeps its preceding picture on screen until the next
         // PTS. Only extend a detection between consecutive decoded pictures.
         const next = data.samples[cursor + 1];
-        const held = Number.isSafeInteger(sample.index) &&
-          next?.index === sample.index + 1 &&
+        const held = Number.isSafeInteger(decoded.index) &&
+          next?.index === decoded.index + 1 &&
           sample.sourceTimeSeconds <= time && time < next.sourceTimeSeconds;
-        if (!held) throw Error("Missing source frame in face analysis");
+        const heldAtEnd = !next && sample.sourceTimeSeconds === data.lastPicture?.time &&
+          sample.sourceTimeSeconds <= time && time < data.lastPicture.end;
+        if (!held && !heldAtEnd) throw Error("Missing source frame in face analysis");
       }
       rows.push(sample.faces);
       coverageRows.push(sample.coverage ?? []);
       times.push(sample.sourceTimeSeconds);
     }
+    previousWindowEnd = data.samples[data.samples.length - 1];
     if (detectionPages) await detectionPages.write(first, rows, coverageRows);
     else {
       for (const row of normalizeFaceSamples(rows, width, height)) observations.push(row);

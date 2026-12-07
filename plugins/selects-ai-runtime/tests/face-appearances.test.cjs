@@ -197,3 +197,38 @@ it("fills two missing head measurements only when both pictures are empty and th
     [],
   );
 });
+
+it("requires a reciprocal appearance match when neighboring faces move", () => {
+  const { facePatch, previousFaceBoxes } = require("../lib/measured-face-motion.cjs");
+  const image = Buffer.alloc(64 * 64 * 3);
+  for (let y=0; y<64; y++) for (let x=0; x<64; x++) image.fill((x*13+y*9)%256,(y*64+x)*3,(y*64+x+1)*3);
+  const a = {box:[.10,.1,.20,.2]}, b = {box:[.18,.1,.28,.2]};
+  a.patch = facePatch(image,64,64,a.box);
+  b.patch = a.patch;
+  assert.deepEqual(previousFaceBoxes([a],[b]).get(b),a.box);
+  assert.equal(previousFaceBoxes([a,{...a}],[b]).size,0);
+  assert.equal(facePatch(Buffer.alloc(image.length),64,64,a.box),undefined);
+});
+
+it("restores one measured picture only when both moving faces' track edges identify it uniquely", () => {
+  const { measuredFaceGaps } = require("../lib/measured-face-gaps.cjs");
+  const box = x => [x,.2,x+.05,.3];
+  const tracks = [{first:0,person:1,boxes:[box(.10),box(.12)]}, {first:4,person:2,boxes:[box(.16),box(.18)]}];
+  const hit = {box:box(.14)};
+  const rows = [[],[],[hit],[hit],[],[]];
+  const times = [0,.04,.08,.08,.12,.16];
+  assert.deepEqual(measuredFaceGaps(tracks, rows, times),[{first:2,person:1,boxes:[hit.box,hit.box]}]);
+  assert.deepEqual(measuredFaceGaps(tracks, [[],[],[{...hit,interpolated:true}],[],[],[]], times),[]);
+  assert.deepEqual(measuredFaceGaps(tracks, [[],[],[hit,{box:box(.15)}],[],[],[]], times),[]);
+  assert.deepEqual(measuredFaceGaps([...tracks,{first:3,person:3,boxes:[hit.box]}], rows, times),[]);
+});
+
+it("requires a real, uncontested measurement throughout a longer dropout", () => {
+  const { measuredFaceGaps } = require("../lib/measured-face-gaps.cjs");
+  const box = x => [x,.2,x+.05,.3];
+  const tracks = [{ first:0, person:1, boxes:[box(.1),box(.12)] }, { first:5, person:2, boxes:[box(.20),box(.22)] }];
+  const hits = [.14,.16,.18].map(x => [{box:box(x)}]);
+  const times = [0,.03,.06,.09,.12,.15,.18];
+  assert.deepEqual(measuredFaceGaps(tracks,[[],[],...hits,[],[]],times)[0].boxes,hits.map(([face])=>face.box));
+  assert.deepEqual(measuredFaceGaps(tracks,[[],[],hits[0],[],hits[2],[],[]],times),[]);
+});
