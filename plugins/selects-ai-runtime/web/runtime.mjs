@@ -12,7 +12,7 @@ function faceBoxOverlap(a, b) {
     ((a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - area)
   );
 }
-const FACE_DETECTION_VERSION = 31;
+const FACE_DETECTION_VERSION = 32;
 
 module.exports = { faceBoxOverlap, FACE_DETECTION_VERSION };
   },
@@ -50,9 +50,20 @@ function preferredMatch(matches) {
   const [best, runnerUp] = matches.sort((a, b) => b.overlap - a.overlap);
   if (!runnerUp) return best;
   // When faces are close, use a match only if its advantage is clear.
-  return best.overlap >= 0.65 && best.overlap - runnerUp.overlap >= 0.25
-    ? best
-    : undefined;
+  if (best.overlap >= 0.65 && best.overlap - runnerUp.overlap >= 0.25)
+    return best;
+  // If optical flow separates nearby detections only weakly, the actual
+  // detector rectangles must independently favor the same established track.
+  if (
+    best.corroborated &&
+    best.directOverlap >= 0.75 &&
+    best.overlap >= 0.5 &&
+    best.overlap - runnerUp.overlap >= 0.15 &&
+    matches.slice(1).every(
+      (other) => best.directOverlap - other.directOverlap >= 0.25,
+    )
+  )
+    return best;
 }
 function matchAdjacentFaces(previous, observations, previousTime) {
   const matchesByTrack = new Map();
@@ -63,7 +74,12 @@ function matchAdjacentFaces(previous, observations, previousTime) {
       const aligned = priorBox && priorTime === previousTime;
       const overlapScore = faceBoxOverlap(lastBox, aligned ? priorBox : box);
       if (!Number.isFinite(overlapScore) || overlapScore < 0.3) continue;
-      const match = { track, overlap: overlapScore };
+      const match = {
+        track,
+        overlap: overlapScore,
+        directOverlap: aligned ? faceBoxOverlap(lastBox, box) : overlapScore,
+        corroborated: aligned && previousTime > track.startTime,
+      };
       matches.push(match);
       const alternatives = matchesByTrack.get(track);
       if (alternatives) alternatives.push(match);
@@ -169,7 +185,7 @@ function groupFaceAppearances(samples, sourceTimes) {
         prior.observations.push(observation);
         return prior;
       }
-      const track = { first: frame, observations: [observation] };
+      const track = { first: frame, startTime: sourceTimes[frame], observations: [observation] };
       tracks.push(track);
       return track;
     });

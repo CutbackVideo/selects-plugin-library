@@ -239,3 +239,21 @@ it("requires a real, uncontested measurement throughout a longer dropout", () =>
   assert.deepEqual(measuredFaceGaps(tracks,[[],[],...hits,[],[]],times)[0].boxes,hits.map(([face])=>face.box));
   assert.deepEqual(measuredFaceGaps(tracks,[[],[],hits[0],[],hits[2],[],[]],times),[]);
 });
+
+it("continues an established card only when motion and measured position agree at a crossing", () => {
+  const box = (left) => [left, 0.2, left + 0.2, 0.4];
+  const anchor = { box: box(0.4), primary: true, cardCandidate: true, score: 0.9 };
+  const next = (left, prior) => ({
+    box: box(left), priorBox: box(prior), priorTime: 0.04,
+    primary: true, cardCandidate: false, score: 0.73,
+  });
+  const target = next(0.414, 0.45);
+  const group = (competitor, times) => groupFaceAppearances(
+    [[anchor], [anchor], [target, competitor]],
+    times,
+  );
+  const neighbor = next(0.49, 0.485);
+  assert.deepEqual(group(neighbor, [0, 0.04, 0.08])[0].boxes, [anchor.box, anchor.box, target.box]);
+  assert.equal(group(next(0.402, 0.485), [0, 0.04, 0.08])[0].boxes.length, 2);
+  assert.equal(group(neighbor, [0.04, 0.04, 0.08])[0].boxes.length, 2);
+});
