@@ -11,7 +11,7 @@ const {
 const {
   completeMotionVerifiedCoverage,
 } = require("./complete-motion-verified-coverage.cjs");
-const { continueFaceCoverage } = require("./continue-face-coverage.cjs");
+const { continueFaceCoverage, expectedReturnBoxes } = require("./continue-face-coverage.cjs");
 const { measuredFaceGaps } = require("./measured-face-gaps.cjs");
 const { shortFaceGapCoverage } = require("./face-appearances.cjs");
 const {
@@ -27,7 +27,7 @@ const {
 } = require("./recover-face-coverage-from-observations.cjs");
 const { recoverFaceTrackStarts } = require("./recover-face-track-starts.cjs");
 async function recoverClipFaceCoverage(
-  { appearances, observations, sourceTimes, source, confirmsIdentity },
+  { appearances, observations, sourceTimes, source, confirmsIdentity, sameShotLinks },
   runTracking,
   signal,
 ) {
@@ -60,7 +60,7 @@ async function recoverClipFaceCoverage(
     first: span.first,
     boxes: span.boxes.map(expand),
   });
-  const measuredGaps = measuredFaceGaps(appearances, observations, sourceTimes);
+  const measuredGaps = measuredFaceGaps(appearances, observations, sourceTimes, sameShotLinks);
   const protectedGaps = shortGaps.coverageOnly.map(expandSpan);
   let tracked = appearances.map((appearance) => ({
     ...appearance,
@@ -141,6 +141,7 @@ async function recoverClipFaceCoverage(
     source,
     trackRegion,
     signal,
+    expectedReturnBoxes(appearances, sameShotLinks, sourceTimes, expand),
   );
   const detections = observations.map((row) =>
     row.map(({ box, score }) => ({ box: expand(box), score })),

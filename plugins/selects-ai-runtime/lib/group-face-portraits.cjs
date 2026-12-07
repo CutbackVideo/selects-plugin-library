@@ -18,6 +18,8 @@ async function collectPortraitEvidence(
 ) {
   const requests = new Map();
   const evidence = tracks.map(() => ({
+    torsos: [],
+    chests: [],
     signatures: [],
     embeddings: [],
     signatureTimes: [],
@@ -54,6 +56,10 @@ async function collectPortraitEvidence(
         (f) => f.box.xmin / width === x && f.box.ymin / height === y,
       );
       const record = evidence[track];
+      if (face && !face.interpolated) {
+        record.torsos[rank] = picture.torsoColor?.(box);
+        record.chests[rank] = picture.torsoColor?.(box, 0.65);
+      }
       record.signatures[rank] = face && picture.signature(face);
       if (face)
         record.embeddings[rank] = await embed(picture.alignedFace(face));
@@ -77,6 +83,7 @@ async function groupFacePortraits(
   embed,
   fps,
   shotStarts,
+  sameShotLinks,
 ) {
   const evidence = await collectPortraitEvidence(
     readPictures,
@@ -134,7 +141,7 @@ async function groupFacePortraits(
     tracks,
     evidence,
     similarity,
-    { fps, width, height, shotStarts },
+    { fps, width, height, shotStarts, sourceTimes, sameShotLinks },
   );
   const byTrack = new Map(
     tracks.map((track, index) => [track, evidence[index]]),

@@ -1,5 +1,6 @@
 "use strict";
 
+const { sameShotFaceLinks } = require("./same-shot-face-links.cjs");
 const { confirmedPortraitHandoffs } = require("./face-portrait-handoffs.cjs");
 
 const { returningFacePairs } = require("./returning-face-portraits.cjs");
@@ -107,6 +108,29 @@ function reconcileFaceGroups(tracks, evidence, similarity, frame = {}) {
     const overlap = Math.max(1, Math.floor(0.1 * frame.fps));
     for (const edge of confirmedPortraitHandoffs(tracks, evidence, frame, overlap, similarity, canJoin)) {
       join(edge.before, edge.after, overlap);
+    }
+    if (frame.sourceTimes && frame.sameShotLinks) {
+      // Short fragments may continue a verified return. They cannot initiate
+      // an identity merge independently in an unrelated crowd.
+      const returned = new Set();
+      const links = sameShotFaceLinks(tracks, evidence, frame.sourceTimes, frame.shotStarts);
+      for (const { before, after, overlap } of links) {
+        const left = before.track;
+        const right = after.track;
+        const short = after.start.time - before.end.time <= 0.2;
+        if (short && (!returned.has(left) || groups.get(right.person).members.length !== 1))
+          continue;
+        if (!canJoin(left, right, overlap)) continue;
+        if (overlap) {
+          const otherLeft = groups.get(left.person).members.filter(t => t !== left);
+          const otherRight = groups.get(right.person).members.filter(t => t !== right);
+          if (overlaps(otherLeft, [right]) || overlaps(otherRight, [left]) ||
+              overlaps(otherLeft, otherRight)) continue;
+        }
+        join(left, right, overlap);
+        returned.add(right);
+        frame.sameShotLinks.set(left, right);
+      }
     }
     for (const [left, right] of returningFacePairs(tracks, evidence, frame, similarity, canJoin)) {
       join(left, right, 0);

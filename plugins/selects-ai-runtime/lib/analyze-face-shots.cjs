@@ -41,8 +41,9 @@ async function analyzeFaceShots(input, evidence, services) {
     shots.push({ first, end, appearances });
     first = end;
   }
+  const sameShotLinks = new Map();
   const confirmsIdentity = await groupFacePortraits(readPictures, portraits,
-    samples, width, height, signal, times, embed, fps, starts);
+    samples, width, height, signal, times, embed, fps, starts, sameShotLinks);
   const result = {
     detectorVersion: FACE_DETECTION_VERSION, detectorModel: model, fps, frames: frameCount,
     ...(starts.length && { shotStarts: starts }),
@@ -61,7 +62,7 @@ async function analyzeFaceShots(input, evidence, services) {
       fps, displayWidth: width, displayHeight: height, parallelTracking, clipFrameCount: frameCount,
     };
     const recovered = await recoverClipFaceCoverage({
-      appearances, observations: seen, sourceTimes: clock, source, confirmsIdentity,
+      appearances, observations: seen, sourceTimes: clock, source, confirmsIdentity, sameShotLinks,
     }, track, signal);
     const independent = independentFaceCoverage(coverage, seen, clock);
     const shot = { ...recovered, fps, frames: end - first,

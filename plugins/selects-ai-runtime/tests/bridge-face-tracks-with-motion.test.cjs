@@ -261,6 +261,20 @@ it("follows a moving face through a detector gap but stops before an unobserved 
   assert.ok(Math.abs(result[0].boxes[0][0] - (box[0] + 4 * step)) < 0.005);
   assert.ok(Math.abs(result[0].boxes[1][0] - (box[0] + 5 * step)) < 0.005);
 });
+it("drops a continuation parked on the occluder during a verified moving return", async () => {
+  const { expectedReturnBoxes } = require("../lib/continue-face-coverage.cjs");
+  const left = appearance(4, 0), right = appearance(4, 17);
+  right.boxes = right.boxes.map(b => b.map((v, i) => i % 2 === 0 ? v + .4 : v));
+  const times = Array.from({length: 21}, (_, i) => i / source.fps);
+  const expected = expectedReturnBoxes([left,right], new Map([[left,right]]), times, b => b);
+  const recover = hints => continueFaceCoverage([left,right], [], times, source,
+    async request => confirmedTrack(request), new AbortController().signal, hints);
+  const frames = spans => spans.flatMap(s => s.boxes.map((_,i) => s.first+i));
+  const unbounded = frames(await recover()), bounded = frames(await recover(expected));
+  assert.ok(unbounded.length > bounded.length);
+  assert.ok(bounded.includes(4));
+  assert.ok(!bounded.includes(10));
+});
 it("continues through an agreeing privacy-only observation without duplicating it", async () => {
   const frames = 9;
   const result = await continueFaceCoverage(

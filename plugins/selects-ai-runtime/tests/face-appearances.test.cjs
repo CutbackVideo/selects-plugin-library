@@ -221,6 +221,13 @@ it("restores one measured picture only when both moving faces' track edges ident
   assert.deepEqual(measuredFaceGaps(tracks, [[],[],[{...hit,interpolated:true}],[],[],[]], times),[]);
   assert.deepEqual(measuredFaceGaps(tracks, [[],[],[hit,{box:box(.15)}],[],[],[]], times),[]);
   assert.deepEqual(measuredFaceGaps([...tracks,{first:3,person:3,boxes:[hit.box]}], rows, times),[]);
+  const offset = {box: box(.17)};
+  const shifted = [[], [], [offset], [offset], [], []];
+  const linked = new Map([[tracks[0], tracks[1]]]);
+  assert.deepEqual(measuredFaceGaps(tracks, shifted, times), []);
+  assert.deepEqual(measuredFaceGaps(tracks, shifted, times, linked),
+    [{first: 2, person: 1, boxes: [offset.box, offset.box]}]);
+  assert.deepEqual(measuredFaceGaps(tracks, [[],[],[],[],[],[]], times, linked), []);
 });
 
 it("requires a real, uncontested measurement throughout a longer dropout", () => {

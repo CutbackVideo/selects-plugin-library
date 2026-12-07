@@ -26,12 +26,13 @@ function edgeOf(track, direction, times) {
     box,
     prediction: [box[0] + dx, box[1] + dy, box[2] + dx, box[3] + dy],
     person: track.person,
+    track,
   };
 }
 
 // Require both moving track edges and a unique detector measurement on every
-// intervening picture. No box is invented, and the two person IDs stay separate.
-function measuredFaceGaps(tracks, observations, times) {
+// intervening picture. Use the measured boxes for coverage without changing identity.
+function measuredFaceGaps(tracks, observations, times, sameShotLinks) {
   const starts = new Map(),
     ends = [];
   const occupied = new Map();
@@ -71,13 +72,22 @@ function measuredFaceGaps(tracks, observations, times) {
       if (times[f] === times[f - 1]) continue;
       for (const right of starts.get(f) ?? []) {
         if (!pictures) continue;
+        // One missing source picture between observations of the same person.
+        // Both track ends must predict the same face, and a unique measured
+        // face must corroborate it. The measured box can shift on a profile.
+        const corroborated =
+          pictures === 1 &&
+          sameShotLinks?.get(left.track) === right.track &&
+          faceBoxOverlap(left.prediction, right.prediction) >= 0.65;
+        const minOverlap = corroborated ? 0.2 : 0.3;
         const boxes = [];
         for (let k = first; k < f; k++) {
           const w =
             (times[k] - times[left.frame]) / (times[f] - times[left.frame]);
           const predicted = left.box.map((x, i) => x + (right.box[i] - x) * w);
           const nearby = observations[k].filter(
-            (o) => !o.interpolated && faceBoxOverlap(o.box, predicted) > 0.3,
+            (o) =>
+              !o.interpolated && faceBoxOverlap(o.box, predicted) > minOverlap,
           );
           const primary = nearby.filter((o) => o.primary);
           const hits =
@@ -91,7 +101,8 @@ function measuredFaceGaps(tracks, observations, times) {
               : nearby;
           if (
             hits.length !== 1 ||
-            faceBoxOverlap(hits[0].box, predicted) < 0.4 ||
+            faceBoxOverlap(hits[0].box, predicted) <
+              (corroborated ? minOverlap : 0.4) ||
             occupied
               .get(k)
               ?.some((box) => faceBoxOverlap(box, hits[0].box) > 0.2)
@@ -101,8 +112,9 @@ function measuredFaceGaps(tracks, observations, times) {
         }
         if (
           boxes.length !== f - first ||
-          faceBoxOverlap(left.prediction, boxes[0]) < 0.3 ||
-          faceBoxOverlap(right.prediction, boxes.at(-1)) < 0.3
+          (!corroborated &&
+            (faceBoxOverlap(left.prediction, boxes[0]) < 0.3 ||
+              faceBoxOverlap(right.prediction, boxes.at(-1)) < 0.3))
         )
           continue;
         const gap = { left, right, first, boxes };

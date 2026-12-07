@@ -131,3 +131,34 @@ test("returning close-ups require independent portraits across shots and no co-v
   assert.deepEqual(ids([60], [[0,0],[90,1]], true), [0,1]);
   assert.deepEqual(ids([60], [[0,0],[90,1],[92,2]]), [0,1,2]);
 });
+
+test("same-shot returns require independent clothing and unambiguous motion on both sides", () => {
+  const { sameShotFaceLinks } = require("../lib/same-shot-face-links.cjs");
+  const times = Array.from({ length: 70 }, (_, f) => f / 25);
+  const red = [170, 55, 48], green = [38, 137, 68];
+  function track(person, first, last, dx = 0) {
+    return { first, person, boxes: Array.from({ length: last-first+1 }, (_, i) => {
+      const x = .15 + (first+i)*.004 + dx;
+      return [x,.3,x+.03,.345];
+    }) };
+  }
+  const before = track(0, 0, 14), after = track(1, 40, 54);
+  function links(tracks, {cut, colors, embeddings, repeated} = {}) {
+    const evidence = tracks.map((t, i) => ({
+      signatureTimes: [times[t.first], times[t.first+(repeated ? 0 : 1)]],
+      torsos: Array(2).fill(colors?.[i] ?? red),
+      embeddings: Array(2).fill(embeddings?.[i]),
+    }));
+    return sameShotFaceLinks(tracks, evidence, times, cut ? [cut] : [])
+      .map(({before, after}) => [before.track.person, after.track.person]);
+  }
+  assert.deepEqual(links([before, after]), [[0, 1]]);
+  assert.deepEqual(links([before, after], {cut: 30}), []);
+  assert.deepEqual(links([before, after], {colors: [red, green]}), []);
+  assert.deepEqual(links([before, after], {embeddings: [[1,0],[0,1]]}), []);
+  assert.deepEqual(links([before, after], {repeated: true}), []);
+  assert.deepEqual(links([before, after, track(2,40,58,.006)]), []);
+  assert.deepEqual(links([before, after, track(2,22,23)]), []);
+  const reversed = {...after, boxes: [...after.boxes].reverse()};
+  assert.deepEqual(links([before, reversed]), []);
+});

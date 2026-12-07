@@ -178,6 +178,33 @@ async function followEdge(edge, source, observed, guards, trackRegion, signal) {
     boxes: direction > 0 ? boxes : boxes.reverse(),
   };
 }
+// Corroborated moving returns constrain one-sided tracking: the tracker can
+// stay on the stationary boundary after the subject has passed behind it.
+function expectedReturnBoxes(appearances, links, times, expand) {
+  const byPerson = new Map();
+  for (const before of appearances) {
+    const after = links?.get(before);
+    if (!after) continue;
+    const start = before.first + before.boxes.length - 1,
+      end = after.first;
+    if (times[end] - times[start] <= 0.2) continue;
+    const a = expand(before.boxes.at(-1)),
+      b = expand(after.boxes[0]);
+    let frames = byPerson.get(before.person);
+    if (!frames) {
+      frames = new Map();
+      byPerson.set(before.person, frames);
+    }
+    for (let f = start + 1; f < end; f++) {
+      const weight = (times[f] - times[start]) / (times[end] - times[start]);
+      frames.set(
+        f,
+        a.map((value, i) => value + weight * (b[i] - value)),
+      );
+    }
+  }
+  return byPerson;
+}
 async function continueFaceCoverage(
   appearances,
   guards,
@@ -185,6 +212,7 @@ async function continueFaceCoverage(
   source,
   trackRegion,
   signal,
+  returnBoxes,
 ) {
   const frames = sourceTimes.length;
   const observed = boxesByFrame(appearances, frames);
@@ -260,6 +288,15 @@ async function continueFaceCoverage(
     span.boxes.forEach((box, i) => {
       const frame = span.first + i;
       const at = occupied[frame];
+      const expected = returnBoxes?.get(span.person)?.get(frame);
+      if (
+        expected &&
+        !overlaps(box, expected, 0.2) &&
+        !guardBoxes[frame].some((guard) => overlaps(box, guard, 0.5))
+      ) {
+        current = undefined;
+        return;
+      }
       if (
         at.length >= limit ||
         at.some(
@@ -286,4 +323,8 @@ async function continueFaceCoverage(
   return result;
 }
 
-module.exports = { MAX_CONTINUATION_SECONDS, continueFaceCoverage };
+module.exports = {
+  MAX_CONTINUATION_SECONDS,
+  continueFaceCoverage,
+  expectedReturnBoxes,
+};
