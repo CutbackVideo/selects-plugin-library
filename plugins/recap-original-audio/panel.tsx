@@ -181,12 +181,11 @@ async function authorRecap(selects, cfg, planCuts, listFiles) {
     if (scale>1.001) await draft.setClipTransform({clip:await fresh(id),scale:{x:scale,y:scale}});
     await grade(id);
   };
-  const placeShot = async (shot, start, stop) => {
+  for (const shot of plan) {
     const media=album.find(item=>item.id===shot.id);
-    const id=await place(media,start,stop,speedFor(media,shot.end-shot.start));
+    const id=await place(media,shot.start,shot.end,speedFor(media,shot.end-shot.start));
     await cover(id,media,shot.zoom);
-  };
-  for (const shot of plan) await placeShot(shot,shot.start,shot.end);
+  }
   // End each album layer on the closing narration. Its letters then show the same full-frame opener beneath.
   const swapFrames=[208,220,232,242,251,258];
   // The six windows sit behind the letters. Each is a real, independently playing timeline clip.
@@ -220,15 +219,7 @@ async function authorRecap(selects, cfg, planCuts, listFiles) {
   await draft.addMotionGraphic({label:'Recap title',tsxCode:cfg.titleProgram,
     parameters:{title:cfg.title},editableParameters:[{key:'title',label:'Title',type:'text',defaultValue:cfg.title}],
     within:await draft.rangeAtFrames(openingEnd,end)});
-  // Replay the same album cuts behind the sharing controls, with the original crop and rate.
-  for (const shot of plan.slice(1)) {
-    const start=end+shot.start-openingEnd;
-    if (start>=finalFrame) break;
-    await placeShot(shot,start,Math.min(finalFrame,end+shot.end-openingEnd));
-  }
-  const controls=await place({id:ending.resourceId},end,finalFrame,undefined,true);
-  await draft.applyEffectPreset({clip:await fresh(controls),presetId:'effects-chroma-key',
-    parameters:{keyColor:'#ff00ff',tolerance:0.40,softness:0.14,spill:0}});
+  await place({id:ending.resourceId},end,finalFrame,undefined,true);
   const meta = await draft.meta();
   if (meta.durationFrames !== finalFrame) throw Error('The finished Draft does not include the complete Dots ending.');
   const saved = await draft.commitAll('Create Instagram beat-synced recap');

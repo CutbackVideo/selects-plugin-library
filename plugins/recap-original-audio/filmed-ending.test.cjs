@@ -8,7 +8,7 @@ const plan = readFunction('function makePlan(', '// End of timing plan');
 const author = readFunction('async function authorRecap(', 'export default function Panel(');
 
 for (const album of [['photo'],['tiny-video'],['opener','a','b','c']]) {
- test('ends with a replay of this album: ' + album.join(', '), async () => {
+ test('appends the filmed Dots walkthrough after the album: ' + album.join(', '), async () => {
   const end = 1402, length = 564;
   const clips = [], effects = new Map();
   const resources = album.map(id => ({resourceId:id, type:/video|opener/.test(id)?'Video':'Image'}));
@@ -23,19 +23,14 @@ for (const album of [['photo'],['tiny-video'],['opener','a','b','c']]) {
   };
   const project={resources:()=>resources,createDraft:()=>draft,resource:id=>id};
   await author({project:()=>project},{ids:album,soundtrackPath:'music',endingPath:'ui'},plan,()=>files);
-  const replay=clips.filter(c=>c.startFrame>=end && album.includes(c.resourceId));
-  assert.ok(replay.length>0,'Every ending needs the current album underneath the UI');
-  for (let i=0;i<length;i++) {
-   const clip=replay.find(c=>c.startFrame<=end+i && c.endFrame>end+i);
-   const original=clips.find(c=>c.startFrame<=294+i && c.endFrame>294+i && album.includes(c.resourceId));
-   assert.equal(clip?.resourceId,original.resourceId);
-   assert.equal(clip.startFrame-end,original.startFrame-294);
-   assert.deepEqual(clip.playbackSpeed,original.playbackSpeed);
-   assert.equal(clip.withSound,false);
-  }
-  const ui=clips.find(c=>c.resourceId==='ui');
-  assert.equal(clips.at(-1),ui);
-  assert.equal(ui.withSound,true);
-  assert.equal(effects.get(ui.clipId)?.presetId,'effects-chroma-key');
+  const closing=clips.filter(c=>c.endFrame>end);
+  assert.equal(closing.length,1);
+  const [walkthrough]=closing;
+  assert.equal(walkthrough.resourceId,'ui');
+  assert.equal(walkthrough.startFrame,end);
+  assert.equal(walkthrough.endFrame,end+length);
+  assert.equal(walkthrough.withSound,true);
+  assert.equal(effects.has(walkthrough.clipId),false);
+  assert.ok(clips.some(c=>album.includes(c.resourceId)&&c.endFrame===end));
  });
 }
