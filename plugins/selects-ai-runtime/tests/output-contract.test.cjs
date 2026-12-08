@@ -186,3 +186,18 @@ test('face metadata cannot silently change eye order, sampling or tensor preproc
     });
   }
 });
+
+test('face thumbnails are stored once and referenced by the hash of their exact bytes', async () => {
+  const { storeFacePortraits } = require('../lib/face-portrait-files.cjs');
+  const bytes = RGBA_PNG;
+  const portrait = 'data:image/png;base64,' + bytes.toString('base64');
+  const id = require('node:crypto').createHash('sha256').update(bytes).digest('hex') + '.png';
+  const appearances = [{ person: 1, portrait }, { person: 2, portrait }, { person: 3 }];
+  const files = [];
+  await storeFacePortraits(appearances, async (path, data) => {
+    files.push(path);
+    assert.deepEqual(Buffer.from(data), bytes);
+  }, new AbortController().signal);
+  assert.deepEqual(files, ['portraits/' + id]);
+  assert.deepEqual(appearances, [{ person: 1, portraitId: id }, { person: 2, portraitId: id }, { person: 3 }]);
+});

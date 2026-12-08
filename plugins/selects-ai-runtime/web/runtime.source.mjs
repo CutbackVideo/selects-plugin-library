@@ -1,5 +1,7 @@
 import analysis from '../lib/analyze-faces.cjs';
 import portraits from '../lib/portrait-evidence.cjs';
+import facePages from '../lib/face-analysis-pages.cjs';
+import portraitFiles from '../lib/face-portrait-files.cjs';
 import followRegion from '../lib/follow-region.cjs';
 import regionTrack from '../lib/web-region-track.cjs';
 // Web runtime contract v1 for selects-ai-runtime: faces.detect,
@@ -37,7 +39,7 @@ import regionTrack from '../lib/web-region-track.cjs';
 //                   ({ path, size, sha256 })
 //   download(pin)   resolves verified bytes for { url, size, sha256 }
 //   importModule(bytes)  imports verified JavaScript module bytes
-//   writeOutput(relativePath, bytes)  person.matte only: stores one job output file
+//   writeOutput(relativePath, bytes)  stores one private job output file
 //   emitProgress({ step, completed?, total? }), signal
 // and receives { files: { <detections|manifest>: { name, mediaType, json } }, metrics, diagnostics }.
 import yunetDecode from '../lib/yunet-decode.cjs';
@@ -629,6 +631,8 @@ async function runFaceAnalysis(context) {
         } catch(error){signal.throwIfAborted();return null;}
       }
     });
-    return {files:{analysis:{name:'analysis.json',mediaType:'application/json',json:result}},metrics:{frames:result.frames},diagnostics:{}};
+    await portraitFiles.storeFacePortraits(result.appearances, context.writeOutput, signal);
+    const index = await facePages.writeFacePages(result, (hash, bytes) => context.writeOutput('pages/' + hash + '.json', bytes), signal);
+    return {files:{analysis:{name:'analysis.json',mediaType:'application/json',json:index}},metrics:{frames:result.frames},diagnostics:{}};
   } finally { await session.release(); }
 }
