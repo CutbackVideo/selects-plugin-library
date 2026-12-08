@@ -105,8 +105,15 @@ async function probeVideo(config, request, signal, probeMetrics) {
     const points = await readFrames(`${seekSeconds}%${originSeconds + endSeconds + 1}`);
     const selected = points.map(pts => pts - origin).filter(pts => pts >= rangeStartPts && pts < rangeEndPts);
     if (!selected.length || selected.length > 20_000) throw new Error('Range has no frames or exceeds the PoC frame limit');
+    const streamEnd = Number(stream.start_time ?? originSeconds) + Number(stream.duration) - originSeconds;
+    // An edit list can discard the last coded packets. At a verified stream
+    // end the editor displays the final decoded picture until this timestamp.
+    const lastPicture = request.task === 'faces.detect' && Number.isFinite(streamEnd) &&
+      endSeconds >= streamEnd - secondsPerTick && points.at(-1) === origin + selected.at(-1)
+      ? { time: selected.at(-1) * timeBase.numerator / timeBase.denominator, end: streamEnd } : undefined;
     return {
       width, height, rotation, sourceSampleAspectRatio, pixelAspectRatioPolicy,
+      ...(lastPicture && { lastPicture }),
       framePts: selected,
       frameTimes: selected.map(pts => pts * timeBase.numerator / timeBase.denominator),
       timestampOriginSeconds: originSeconds, timestampOriginPts: origin,

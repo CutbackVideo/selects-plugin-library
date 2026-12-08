@@ -2,6 +2,7 @@
 // Sample displayed RGB pixels at pixel centers, aligning both eyes to the
 // same 16x20 portrait grid regardless of scale and head tilt.
 const { alignedFace } = require("./sface.cjs");
+const { torsoColor } = require("./same-shot-face-links.cjs");
 function portraitFrame(rgb, width, height, encode) {
   function channel(x, y, c) {
     x = Math.min(width - 1, Math.max(0, x - 0.5));
@@ -22,6 +23,9 @@ function portraitFrame(rgb, width, height, encode) {
     );
   }
   return {
+    torsoColor(box, depth) {
+      return torsoColor(box, width, height, channel, depth);
+    },
     alignedFace(face) {
       return alignedFace(face.landmarks, channel);
     },

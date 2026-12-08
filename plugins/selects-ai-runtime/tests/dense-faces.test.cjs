@@ -186,6 +186,43 @@ test('adaptive sampling measures changing interiors and preserves source times a
     return { measured, counts: samples.map(s => s.faces.length) };
   }
   assert.deepEqual(await sample([1,1,1,1,1,1], Infinity), { measured: [0,4,5], counts: [1,1,1,1,1,1] });
-  assert.deepEqual(await sample([1,1,1,0,0], Infinity), { measured: [0,4,2], counts: [1,1,1,0,0] });
+  assert.deepEqual(await sample([1,1,1,0,0], Infinity), { measured: [0,4,2,3], counts: [1,1,1,0,0] });
   assert.deepEqual(await sample([1,1,0,1,1], 2/30), { measured: [0,2,1,4,3], counts: [1,1,0,1,1] });
+});
+
+test('keeps the displayed face at a window boundary and through the verified stream end', async () => {
+  const { analyzeFaces } = require('../lib/analyze-faces.cjs');
+  const pts = [...Array.from({length: 49}, (_, i) => i / 10), 4.84, 5.04];
+  const input = { analysis: { fps: 10, frameCount: 54 }, sourceRange: { startSeconds: 0, endSeconds: 5.4 } };
+  const calls = [];
+  const callbacks = {
+    detect: async range => {
+      calls.push(range.startSeconds);
+      const samples = pts.filter(t => range.startSeconds <= t && t < range.endSeconds)
+        .map((t, index) => ({ index, sourceTimeSeconds: t, faces: [face(t === 4.84 ? 3 : 8, 8, 8, .9)] }));
+      return { samples, model: {}, frameSize: {width: 32,height: 32}, lastPicture: {time: 5.04, end: 5.4} };
+    },
+    pictureAt: async () => null, progress: () => {}, track: async () => null, signal: new AbortController().signal,
+  };
+  const result = await analyzeFaces(input, callbacks);
+  assert.ok(calls[1] <= 4.84);
+  assert.equal(result.observedFaceBoxes[50][0][0], 3/32);
+  assert.equal(result.observedFaceBoxes[53][0][0], 8/32);
+  await assert.rejects(analyzeFaces({...input, analysis:{fps:10,frameCount:55}}, callbacks), /Missing source frame/);
+});
+
+test('weak face crop measurements must agree at both scales without a competing face', async () => {
+  const { detectFaceInCrop } = require('../lib/face-gap-crop.cjs');
+  const size = { width: 100, height: 100 }, box = [.45,.45,.55,.55];
+  const pixels = Buffer.alloc(100*100*3);
+  const face = (a,b) => ({ box:[a,a,b,b], score:.44, landmarks:[{x:64,y:64}] });
+  const first = face(.375,.625), second = face(5/12,7/12);
+  async function measure(rows) {
+    return detectFaceInCrop(pixels, size, {width:200,height:200}, box, async () => rows.shift());
+  }
+  assert.equal(await measure([[first], []]), undefined);
+  assert.equal(await measure([[first],[second,second]]), undefined);
+  const confirmed = await measure([[first],[second]]);
+  assert.deepEqual(confirmed.box, box);
+  assert.deepEqual(confirmed.landmarks, [{x:100,y:100}]);
 });

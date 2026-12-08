@@ -1,6 +1,8 @@
 "use strict";
 const { faceBoxOverlap } = require("./clip-face-analysis.cjs");
 
+const { portraitIndex } = require("./unassigned-face-cards.cjs");
+
 // YuNet scores and the small-face cutoff are in its 640px letterboxed input.
 const SMALL_FACE_SCORE = 0.4;
 const STRONG_FACE_SCORE = 0.8;
@@ -8,12 +10,21 @@ const SMALL_FACE_MAX_EDGE = 32;
 function normalizeFaceSamples(samples, width, height) {
   const scale = Math.min(1, 640 / Math.max(width, height));
   return samples.map((faces) =>
-    faces.map(({ box: { xmin, ymin, xmax, ymax }, score, coverageOnly }) => {
+    faces.map(({ box: { xmin, ymin, xmax, ymax }, score, coverageOnly, priorBox, priorTime, interpolated, landmarks }) => {
       const small =
         Math.max(xmax - xmin, ymax - ymin) * scale <= SMALL_FACE_MAX_EDGE;
       return {
         box: [xmin / width, ymin / height, xmax / width, ymax / height],
         score,
+        primary: !coverageOnly,
+        // For an otherwise unassigned track, require resolved features on
+        // the face itself before using it as a selectable portrait.
+        portraitMeasurement: !coverageOnly && !interpolated && score >= 0.65 &&
+          landmarks?.length === 5 && landmarks[1].x - landmarks[0].x >=
+            Math.max(6, (xmax - xmin) / 6) &&
+          landmarks[2].x > xmin && landmarks[2].x < xmax,
+        ...(interpolated && { interpolated: true }),
+        ...(priorBox && { priorBox, priorTime }),
         cardCandidate:
           !coverageOnly &&
           (score >= STRONG_FACE_SCORE || (small && score >= SMALL_FACE_SCORE)),
@@ -27,19 +38,36 @@ function preferredMatch(matches) {
   const [best, runnerUp] = matches.sort((a, b) => b.overlap - a.overlap);
   if (!runnerUp) return best;
   // When faces are close, use a match only if its advantage is clear.
-  return best.overlap >= 0.65 && best.overlap - runnerUp.overlap >= 0.25
-    ? best
-    : undefined;
+  if (best.overlap >= 0.65 && best.overlap - runnerUp.overlap >= 0.25)
+    return best;
+  // If optical flow separates nearby detections only weakly, the actual
+  // detector rectangles must independently favor the same established track.
+  if (
+    best.corroborated &&
+    best.directOverlap >= 0.75 &&
+    best.overlap >= 0.5 &&
+    best.overlap - runnerUp.overlap >= 0.15 &&
+    matches.slice(1).every(
+      (other) => best.directOverlap - other.directOverlap >= 0.25,
+    )
+  )
+    return best;
 }
-function matchAdjacentFaces(previous, observations) {
+function matchAdjacentFaces(previous, observations, previousTime) {
   const matchesByTrack = new Map();
-  const matchesByObservation = observations.map(({ box }) => {
+  const matchesByObservation = observations.map(({ box, priorBox, priorTime }) => {
     const matches = [];
     for (const track of previous) {
       const lastBox = track.observations[track.observations.length - 1].box;
-      const overlapScore = faceBoxOverlap(lastBox, box);
+      const aligned = priorBox && priorTime === previousTime;
+      const overlapScore = faceBoxOverlap(lastBox, aligned ? priorBox : box);
       if (!Number.isFinite(overlapScore) || overlapScore < 0.3) continue;
-      const match = { track, overlap: overlapScore };
+      const match = {
+        track,
+        overlap: overlapScore,
+        directOverlap: aligned ? faceBoxOverlap(lastBox, box) : overlapScore,
+        corroborated: aligned && previousTime > track.startTime,
+      };
       matches.push(match);
       const alternatives = matchesByTrack.get(track);
       if (alternatives) alternatives.push(match);
@@ -133,19 +161,19 @@ function shortFaceGapCoverage(tracks, sourceTimes, confirmsIdentity) {
   return { verified, coverageOnly };
 }
 // Form contiguous observations before using portrait evidence across gaps.
-function groupFaceAppearances(samples, sourceTimes) {
+function groupFaceAppearances(samples, sourceTimes, unassigned) {
   const tracks = [];
   let previous = [];
   for (const [frame, faces] of samples.entries()) {
-    const observations = faces.filter((face) => face.cardCandidate);
-    const matches = matchAdjacentFaces(previous, observations);
+    const observations = faces.filter((face) => face.primary ?? face.cardCandidate);
+    const matches = matchAdjacentFaces(previous, observations, sourceTimes[frame - 1]);
     previous = observations.map((observation, i) => {
       const prior = matches[i];
       if (prior) {
         prior.observations.push(observation);
         return prior;
       }
-      const track = { first: frame, observations: [observation] };
+      const track = { first: frame, startTime: sourceTimes[frame], observations: [observation] };
       tracks.push(track);
       return track;
     });
@@ -162,6 +190,15 @@ function groupFaceAppearances(samples, sourceTimes) {
           sourceTimes[first + i] > sourceTimes[first] &&
           sourceTimes[first + i] < lastTime,
       );
+    // Follow a measured face through changes in size and detector confidence.
+    // Lower-confidence large faces can extend an established track, but
+    // cannot establish an identity without a card-quality observation.
+    const eligible = observations.some(o => o.cardCandidate);
+    if (!eligible || (!confirmed && !observations.some(o => o.score >= STRONG_FACE_SCORE))) {
+      if (unassigned && portraitIndex(observations, sourceTimes, first) >= 0)
+        unassigned.push({first, observations});
+      continue;
+    }
     let run;
     for (const [i, observation] of observations.entries()) {
       if (!confirmed && observation.score < STRONG_FACE_SCORE) {

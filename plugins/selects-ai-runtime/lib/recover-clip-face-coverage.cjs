@@ -1,4 +1,5 @@
 "use strict";
+const { paddedFaceBox } = require("./clip-face-analysis.cjs");
 const {
   assignAdjacentFaceGuards,
 } = require("./assign-adjacent-face-guards.cjs");
@@ -11,7 +12,8 @@ const {
 const {
   completeMotionVerifiedCoverage,
 } = require("./complete-motion-verified-coverage.cjs");
-const { continueFaceCoverage } = require("./continue-face-coverage.cjs");
+const { continueFaceCoverage, expectedReturnBoxes } = require("./continue-face-coverage.cjs");
+const { measuredFaceGaps } = require("./measured-face-gaps.cjs");
 const { shortFaceGapCoverage } = require("./face-appearances.cjs");
 const {
   packFaceCoverage,
@@ -26,7 +28,7 @@ const {
 } = require("./recover-face-coverage-from-observations.cjs");
 const { recoverFaceTrackStarts } = require("./recover-face-track-starts.cjs");
 async function recoverClipFaceCoverage(
-  { appearances, observations, sourceTimes, source, confirmsIdentity },
+  { appearances, observations, sourceTimes, source, confirmsIdentity, sameShotLinks },
   runTracking,
   signal,
 ) {
@@ -44,21 +46,12 @@ async function recoverClipFaceCoverage(
     appearances,
   );
   // Expand the effect bounds after portraits and identity comparisons use the raw boxes.
-  const margin = (Math.max(width, height) / 640) * 8;
-  const expand = ([x, y, r, b]) => {
-    const dx = Math.min((r - x) / 2, margin / width);
-    const dy = Math.min((b - y) / 2, margin / height);
-    return [
-      Math.max(0, x - dx),
-      Math.max(0, y - dy),
-      Math.min(1, r + dx),
-      Math.min(1, b + dy),
-    ];
-  };
+  const expand = box => paddedFaceBox(box, width, height);
   const expandSpan = (span) => ({
     first: span.first,
     boxes: span.boxes.map(expand),
   });
+  const measuredGaps = measuredFaceGaps(appearances, observations, sourceTimes, sameShotLinks);
   const protectedGaps = shortGaps.coverageOnly.map(expandSpan);
   let tracked = appearances.map((appearance) => ({
     ...appearance,
@@ -89,7 +82,7 @@ async function recoverClipFaceCoverage(
       sourceTimes,
     );
   }
-  for (const span of shortGaps.verified) {
+  for (const span of [...shortGaps.verified, ...measuredGaps]) {
     const end = span.first + span.boxes.length;
     const alreadyTracked = tracked.some(
       (track) =>
@@ -139,6 +132,7 @@ async function recoverClipFaceCoverage(
     source,
     trackRegion,
     signal,
+    expectedReturnBoxes(appearances, sameShotLinks, sourceTimes, expand),
   );
   const detections = observations.map((row) =>
     row.map(({ box, score }) => ({ box: expand(box), score })),

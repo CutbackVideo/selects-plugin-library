@@ -8,6 +8,14 @@ function faceBoxOverlap(a, b) {
     ((a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - area)
   );
 }
-const FACE_DETECTION_VERSION = 29;
+function paddedFaceBox([x, y, r, b], width, height) {
+  const margin = (Math.max(width, height) / 640) * 8;
+  const dx = Math.min((r - x) / 2, margin / width);
+  const dy = Math.min((b - y) / 2, margin / height);
+  return [Math.max(0, x - dx), Math.max(0, y - dy),
+    Math.min(1, r + dx), Math.min(1, b + dy)];
+}
 
-module.exports = { faceBoxOverlap, FACE_DETECTION_VERSION };
+const FACE_DETECTION_VERSION = 33;
+
+module.exports = { faceBoxOverlap, paddedFaceBox, FACE_DETECTION_VERSION };

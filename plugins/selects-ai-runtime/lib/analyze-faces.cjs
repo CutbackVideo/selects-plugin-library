@@ -56,6 +56,7 @@ async function analyzeFaces(
   const observations = [], samples = [],
     supplemental = [],
     times = [];
+  let previousWindowEnd;
   let width = 0,
     height = 0,
     model;
@@ -63,7 +64,11 @@ async function analyzeFaces(
     detectionWindows(input),
   )) {
     signal.throwIfAborted();
-    const data = await detect(range, coverage);
+    // With VFR, the picture still displayed at the new window's first tick
+    // may precede its nominal one-tick overlap. Decode from that known PTS.
+    const data = await detect(previousWindowEnd && previousWindowEnd.sourceTimeSeconds < range.startSeconds
+      ? { ...range, startSeconds: Math.max(0, previousWindowEnd.sourceTimeSeconds - 1e-6) }
+      : range, coverage);
     if (
       !data.samples.length ||
       (width &&
@@ -81,20 +86,25 @@ async function analyzeFaces(
         data.samples[cursor + 1].sourceTimeSeconds <= time + 1e-6
       )
         cursor++;
-      const sample = data.samples[cursor];
+      const decoded = data.samples[cursor];
+      const sample = decoded.sourceTimeSeconds === previousWindowEnd?.sourceTimeSeconds
+        ? previousWindowEnd : decoded;
       if (Math.abs(sample.sourceTimeSeconds - time) > 1.5 / fps) {
         // A VFR source keeps its preceding picture on screen until the next
         // PTS. Only extend a detection between consecutive decoded pictures.
         const next = data.samples[cursor + 1];
-        const held = Number.isSafeInteger(sample.index) &&
-          next?.index === sample.index + 1 &&
+        const held = Number.isSafeInteger(decoded.index) &&
+          next?.index === decoded.index + 1 &&
           sample.sourceTimeSeconds <= time && time < next.sourceTimeSeconds;
-        if (!held) throw Error("Missing source frame in face analysis");
+        const heldAtEnd = !next && sample.sourceTimeSeconds === data.lastPicture?.time &&
+          sample.sourceTimeSeconds <= time && time < data.lastPicture.end;
+        if (!held && !heldAtEnd) throw Error("Missing source frame in face analysis");
       }
       rows.push(sample.faces);
       coverageRows.push(sample.coverage ?? []);
       times.push(sample.sourceTimeSeconds);
     }
+    previousWindowEnd = data.samples[data.samples.length - 1];
     if (detectionPages) await detectionPages.write(first, rows, coverageRows);
     else {
       for (const row of normalizeFaceSamples(rows, width, height)) observations.push(row);

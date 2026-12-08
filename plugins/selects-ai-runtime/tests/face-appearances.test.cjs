@@ -197,3 +197,109 @@ it("fills two missing head measurements only when both pictures are empty and th
     [],
   );
 });
+
+it("requires a reciprocal appearance match when neighboring faces move", () => {
+  const { facePatch, previousFaceBoxes } = require("../lib/measured-face-motion.cjs");
+  const image = Buffer.alloc(64 * 64 * 3);
+  for (let y=0; y<64; y++) for (let x=0; x<64; x++) image.fill((x*13+y*9)%256,(y*64+x)*3,(y*64+x+1)*3);
+  const a = {box:[.10,.1,.20,.2]}, b = {box:[.18,.1,.28,.2]};
+  a.patch = facePatch(image,64,64,a.box);
+  b.patch = a.patch;
+  assert.deepEqual(previousFaceBoxes([a],[b]).get(b),a.box);
+  assert.equal(previousFaceBoxes([a,{...a}],[b]).size,0);
+  assert.equal(facePatch(Buffer.alloc(image.length),64,64,a.box),undefined);
+});
+
+it("restores one measured picture only when both moving faces' track edges identify it uniquely", () => {
+  const { measuredFaceGaps } = require("../lib/measured-face-gaps.cjs");
+  const box = x => [x,.2,x+.05,.3];
+  const tracks = [{first:0,person:1,boxes:[box(.10),box(.12)]}, {first:4,person:2,boxes:[box(.16),box(.18)]}];
+  const hit = {box:box(.14)};
+  const rows = [[],[],[hit],[hit],[],[]];
+  const times = [0,.04,.08,.08,.12,.16];
+  assert.deepEqual(measuredFaceGaps(tracks, rows, times),[{first:2,person:1,boxes:[hit.box,hit.box]}]);
+  assert.deepEqual(measuredFaceGaps(tracks, [[],[],[{...hit,interpolated:true}],[],[],[]], times),[]);
+  assert.deepEqual(measuredFaceGaps(tracks, [[],[],[hit,{box:box(.15)}],[],[],[]], times),[]);
+  assert.deepEqual(measuredFaceGaps([...tracks,{first:3,person:3,boxes:[hit.box]}], rows, times),[]);
+  const offset = {box: box(.17)};
+  const shifted = [[], [], [offset], [offset], [], []];
+  const linked = new Map([[tracks[0], tracks[1]]]);
+  assert.deepEqual(measuredFaceGaps(tracks, shifted, times), []);
+  assert.deepEqual(measuredFaceGaps(tracks, shifted, times, linked),
+    [{first: 2, person: 1, boxes: [offset.box, offset.box]}]);
+  assert.deepEqual(measuredFaceGaps(tracks, [[],[],[],[],[],[]], times, linked), []);
+});
+
+it("requires a real, uncontested measurement throughout a longer dropout", () => {
+  const { measuredFaceGaps } = require("../lib/measured-face-gaps.cjs");
+  const box = x => [x,.2,x+.05,.3];
+  const tracks = [{ first:0, person:1, boxes:[box(.1),box(.12)] }, { first:5, person:2, boxes:[box(.20),box(.22)] }];
+  const hits = [.14,.16,.18].map(x => [{box:box(x)}]);
+  const times = [0,.03,.06,.09,.12,.15,.18];
+  assert.deepEqual(measuredFaceGaps(tracks,[[],[],...hits,[],[]],times)[0].boxes,hits.map(([face])=>face.box));
+  assert.deepEqual(measuredFaceGaps(tracks,[[],[],hits[0],[],hits[2],[],[]],times),[]);
+});
+
+it("continues an established card only when motion and measured position agree at a crossing", () => {
+  const box = (left) => [left, 0.2, left + 0.2, 0.4];
+  const anchor = { box: box(0.4), primary: true, cardCandidate: true, score: 0.9 };
+  const next = (left, prior) => ({
+    box: box(left), priorBox: box(prior), priorTime: 0.04,
+    primary: true, cardCandidate: false, score: 0.73,
+  });
+  const target = next(0.414, 0.45);
+  const group = (competitor, times) => groupFaceAppearances(
+    [[anchor], [anchor], [target, competitor]],
+    times,
+  );
+  const neighbor = next(0.49, 0.485);
+  assert.deepEqual(group(neighbor, [0, 0.04, 0.08])[0].boxes, [anchor.box, anchor.box, target.box]);
+  assert.equal(group(next(0.402, 0.485), [0, 0.04, 0.08])[0].boxes.length, 2);
+  assert.equal(group(neighbor, [0.04, 0.04, 0.08])[0].boxes.length, 2);
+});
+
+it("makes a separate card for a measured profile without weakening an established identity", async () => {
+  const { unassignedFaceCards, appendUnassignedCards } = require("../lib/unassigned-face-cards.cjs");
+  const profile = {
+    ...face(0.72, 90),
+    landmarks: [
+      { x: 120, y: 130 }, { x: 142, y: 130 }, { x: 143, y: 148 },
+      { x: 134, y: 166 }, { x: 146, y: 166 },
+    ],
+  };
+  const known = { ...face(0.91), box: { xmin: 400, ymin: 100, xmax: 450, ymax: 160 } };
+  const times = [0, 0, 0.04, 0.08];
+  const rows = normalizeFaceSamples(times.map(() => [profile, known]), 960, 540);
+  const candidates = [];
+  const established = groupFaceAppearances(rows, times, candidates);
+  assert.equal(established.length, 1);
+  assert.equal(candidates.length, 1);
+  const recovered = { appearances: established };
+  const cards = unassignedFaceCards(candidates, established, recovered, rows, times, 960, 540);
+  assert.equal(cards.length, 1);
+  const { boxes, portraitBox } = cards[0];
+  assert.deepEqual(boxes, rows.map(row => row[0].box));
+  async function* pictures(frames) {
+    assert.equal(frames.length, 1);
+    yield [frames[0], { portrait: async box => {
+      assert.equal(box, portraitBox);
+      return { image: "thumbnail", feature: "signature" };
+    }}];
+  }
+  await appendUnassignedCards(established, cards, pictures, new AbortController().signal);
+  assert.equal(established[1].person, 1);
+  assert.equal(established[1].portrait, "thumbnail");
+  assert.equal(established[1].independentCard, true);
+  assert.equal(established[1].thumbnailFeature, undefined);
+
+  function unassigned(frames, clock) {
+    const candidates = [];
+    groupFaceAppearances(normalizeFaceSamples(frames, 960, 540), clock, candidates);
+    return candidates.length;
+  }
+  assert.equal(unassigned([[profile], [profile]], [0, 0]), 0);
+  assert.equal(unassigned([[profile], [{ ...profile, interpolated: true }]], [0, 0.04]), 0);
+  assert.equal(unassigned([[profile], [{ ...profile, score: 0.45 }], [profile]], [0, 0.04, 0.08]), 0);
+  const ear = { ...profile, landmarks: profile.landmarks.map(p => ({ ...p, x: 142 })) };
+  assert.equal(unassigned([[ear], [ear], [ear]], [0, 0.04, 0.08]), 0);
+});
