@@ -8,7 +8,8 @@ const spans = [
   "guardContinuations",
   "observedContinuations",
   "independentCoverage",
-  "upperBodyGaps"
+  "upperBodyGaps",
+  "cardGaps"
 ];
 const arrays = ["shotStarts", "observedFaceBoxes", ...spans];
 async function facePageDigest(bytes) {

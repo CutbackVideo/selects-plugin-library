@@ -118,6 +118,9 @@
         },
         "analysis": {
           "type": "object",
+          "properties": {
+            "prepareCardGaps": { "type": "boolean" }
+          },
           "required": [
             "fps",
             "frameCount"

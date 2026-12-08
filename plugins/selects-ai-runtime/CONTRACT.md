@@ -228,3 +228,10 @@ For `faces.analyze`, `analysis.json` references face card thumbnails through
 `appearances[].portraitId` when a crop is available. The corresponding job-local
 file is `portraits/<sha256>.png` (desktop) or `portraits/<sha256>.jpg` (web).
 Identical crops share a file. The hex digest covers the original encoded bytes.
+
+
+Object Tracker can set `analysis.prepareCardGaps: true` on a `faces.analyze` request.
+The worker adds the analysis frame rate as `cardGapFps` and the paged span column
+`cardGaps`. Each span has a clip-local person ID, its first frame and its boxes.
+An empty column means the worker found no eligible gaps. Requests that omit
+the option retain the original result shape.
