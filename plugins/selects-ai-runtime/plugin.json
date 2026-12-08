@@ -23,7 +23,7 @@
     "SKILL.md",
     "THIRD_PARTY.md",
     "VALIDATION.md",
-    "lib/object-tracker-face-workflow.cjs",
+    "lib/analyze-face-shots.cjs",
     "lib/analyze-faces.cjs",
     "lib/assign-adjacent-face-guards.cjs",
     "lib/avif.cjs",
