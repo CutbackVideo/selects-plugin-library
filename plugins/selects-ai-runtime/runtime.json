@@ -57,7 +57,7 @@
       "model": "yunet-2023mar"
     },
     "regions.follow": {
-      "algorithm": "Desktop: NanoTrack V2; web: CSRT. Reference patch matching for cross-clip seeds.",
+      "algorithm": "Desktop: EfficientTAM Ti-512 + DAM when installed on Apple silicon, otherwise NanoTrack V2; web: CSRT. Reference patch matching for cross-clip seeds.",
       "output": "schemas/follow.schema.json"
     },
     "objects.detect": {

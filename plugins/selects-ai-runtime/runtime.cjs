@@ -58,10 +58,32 @@ async function main() {
   emitProgress({ step: 'preparing' });
   if (request.task === 'regions.follow' || request.task === 'regions.track' || request.task === 'faces.analyze') {
     const analyzing = request.task === 'faces.analyze';
-    const following=request.task==='regions.follow';
-    let document = following ? await require('./tasks/regions-follow.cjs').follow(request.input,config.tools.ffmpeg,controller.signal) : analyzing ? await require('./tasks/faces-analyze.cjs').analyze(request,config,outputDir,controller.signal,emitProgress) : await require('./tasks/regions-track.cjs').trackRegion(request.input, config.tools.ffmpeg, controller.signal,
-      completed => emitProgress({ step: request.task, completed, total: request.input.tracking.frameCount }));
+    const following = request.task === 'regions.follow';
+    const diagnostics = {};
+    let document;
+    if (following) {
+      const { follow, selectTracker } = require('./tasks/regions-follow.cjs');
+      const tracker = selectTracker(request.input.follow, config);
+      const passes = [];
+      diagnostics.regionTracker = { engine: tracker.engine, verification: tracker.verification };
+      document = await follow(
+        request.input, config.tools.ffmpeg, controller.signal,
+        completed => emitProgress({ step: request.task, completed, total: request.input.follow.frameCount }),
+        profile => passes.push(profile), tracker,
+      );
+      if (passes.length) diagnostics.efficientTAM = passes;
+    } else if (analyzing) {
+      document = await require('./tasks/faces-analyze.cjs').analyze(request, config, outputDir, controller.signal, emitProgress);
+    } else {
+      document = await require('./tasks/regions-track.cjs').trackRegion(request.input, config.tools.ffmpeg, controller.signal,
+        completed => emitProgress({ step: request.task, completed, total: request.input.tracking.frameCount }));
+    }
     const key = following ? 'follow' : analyzing ? 'analysis' : 'track';
+    if (following && request.input.follow.paged && document.match) {
+      await fs.mkdir(path.join(outputDir, 'follow-pages'));
+      document = await require('./lib/region-follow-pages.cjs').writeRegionFollowPages(document,
+        (index, bytes) => fs.writeFile(path.join(outputDir, 'follow-pages', index + '.json'), bytes, {flag:'wx',signal:controller.signal}), controller.signal);
+    }
     if (analyzing) {
       await fs.mkdir(path.join(outputDir, 'portraits'));
       await require('./lib/face-portrait-files.cjs').storeFacePortraits(document.appearances,
@@ -72,7 +94,7 @@ async function main() {
     }
     const filename = key + '.json';
     await fs.writeFile(path.join(outputDir,filename), JSON.stringify(document), {flag:'wx'});
-    const summary = { contractVersion: 1, task: request.task, status: 'succeeded', files: { [key]: filename }, metrics: { frames: following ? request.input.follow.frameCount : analyzing ? document.header.frames : document.offsets.length / 4 }, diagnostics: {} };
+    const summary = { contractVersion: 1, task: request.task, status: 'succeeded', files: { [key]: filename }, metrics: { frames: following ? request.input.follow.frameCount : analyzing ? document.header.frames : document.offsets.length / 4 }, diagnostics };
     await writeJson(path.join(outputDir, 'result.json'), summary);
     await writeJson(path.join(outputDir, 'worker-state.json'), {status: 'succeeded'});
     emit({ type: 'result', result: summary });

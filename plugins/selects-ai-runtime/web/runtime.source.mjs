@@ -3,6 +3,7 @@ import portraits from '../lib/portrait-evidence.cjs';
 import facePages from '../lib/face-analysis-pages.cjs';
 import portraitFiles from '../lib/face-portrait-files.cjs';
 import followRegion from '../lib/follow-region.cjs';
+import regionFollowPages from '../lib/region-follow-pages.cjs';
 import regionTrack from '../lib/web-region-track.cjs';
 // Web runtime contract v1 for selects-ai-runtime: faces.detect,
 // speakers.detect and person.matte in a browser.
@@ -194,7 +195,7 @@ export async function run(context) {
   if (request.task === 'faces.analyze') return runFaceAnalysis(context);
   if(request.task==='regions.follow'){
     const {input}=request, start=input.sourceRange.startSeconds;
-    const result=await followRegion.followRegion(input.follow,{
+    let result=await followRegion.followRegion(input.follow,{
       signal:context.signal,
       async picture(frame,width){
         for await(const canvas of context.source.canvasesAt([start+(frame+0.001)/input.follow.fps],width)){
@@ -207,6 +208,8 @@ export async function run(context) {
         return output.files.track.json;
       }
     });
+    if (input.follow.paged) result = await regionFollowPages.writeRegionFollowPages(result,
+      (index, bytes) => context.writeOutput('follow-pages/' + index + '.json', bytes), context.signal);
     return {files:{follow:{name:'follow.json',mediaType:'application/json',json:result}},metrics:{frames:input.follow.frameCount},diagnostics:{}};
   }
   if (request.task === 'regions.track') return regionTrack.runRegion(context);

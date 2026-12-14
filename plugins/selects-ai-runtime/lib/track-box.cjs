@@ -1,4 +1,9 @@
 exports.trackBox = trackBox;
+exports.boxAt = boxAt;
+function boxAt([x, y, right, bottom], offsets, j) {
+  const [dx, dy, dw, dh] = offsets.slice(j * 4, j * 4 + 4);
+  return [x + dx, y + dy, right + dx + dw, bottom + dy + dh];
+}
 async function trackBox(
   track,
   path,
@@ -50,15 +55,7 @@ async function trackBox(
         review.add(f);
         continue;
       }
-      const [dx, dy, dw, dh] = result.offsets.slice(j * 4, j * 4 + 4);
-      bounds.splice(
-        (f - first) * 4,
-        4,
-        x + dx,
-        y + dy,
-        right + dx + dw,
-        bottom + dy + dh,
-      );
+      bounds.splice((f - first) * 4, 4, ...boxAt(box.rect, result.offsets, j));
     }
   }
   return {

@@ -3,42 +3,55 @@
 // Compare the texture inside a manual selection. Ignore a narrow outside rim so
 // a changing background doesn't dominate a small moving object.
 const SIDE = 10;
-function describe(image, rect) {
+// A summed-area table keeps each cell average constant-time, including
+// during the local search. Reuse its buffer on the next frame.
+function sumImage({ w, h, gray }, buffer) {
+  const stride = w + 1;
+  const length = stride * (h + 1);
+  const sums = buffer?.length === length ? buffer : new Uint32Array(length);
+  sums.fill(0, 0, stride);
+  for (let y = 0; y < h; y++) {
+    const row = (y + 1) * stride;
+    sums[row] = 0;
+    let running = 0;
+    for (let x = 0; x < w; x++) {
+      running += gray[y * w + x];
+      sums[row + x + 1] = sums[row - stride + x + 1] + running;
+    }
+  }
+  return { w, h, sums };
+}
+
+function describe({ w, h, sums }, rect) {
   const [l, t, r, b] = rect;
   if (
     l < 0 ||
     t < 0 ||
     r > 1 ||
     b > 1 ||
-    (r - l) * image.w < 4 ||
-    (b - t) * image.h < 4
+    (r - l) * w < 4 ||
+    (b - t) * h < 4
   )
     return;
   const values = new Float32Array(SIDE * SIDE);
+  const left = (l + (r - l) * 0.08) * w;
+  const top = (t + (b - t) * 0.08) * h;
+  const dx = ((r - l) * 0.84 * w) / SIDE;
+  const dy = ((b - t) * 0.84 * h) / SIDE;
+  const stride = w + 1;
   let sum = 0,
     squares = 0;
   for (let y = 0; y < SIDE; y++) {
-    const row =
-      Math.max(
-        0,
-        Math.min(
-          image.h - 1,
-          Math.floor(
-            (t + (b - t) * (0.08 + (0.84 * (y + 0.5)) / SIDE)) * image.h,
-          ),
-        ),
-      ) * image.w;
+    const y0 = Math.floor(top + y * dy);
+    const y1 = Math.ceil(top + (y + 1) * dy);
+    const row0 = y0 * stride;
+    const row1 = y1 * stride;
     for (let x = 0; x < SIDE; x++) {
-      const col = Math.max(
-        0,
-        Math.min(
-          image.w - 1,
-          Math.floor(
-            (l + (r - l) * (0.08 + (0.84 * (x + 0.5)) / SIDE)) * image.w,
-          ),
-        ),
-      );
-      const v = image.gray[row + col];
+      const x0 = Math.floor(left + x * dx);
+      const x1 = Math.ceil(left + (x + 1) * dx);
+      const total = sums[row1 + x1] - sums[row1 + x0] -
+        sums[row0 + x1] + sums[row0 + x0];
+      const v = total / ((x1 - x0) * (y1 - y0));
       values[y * SIDE + x] = v;
       sum += v;
       squares += v * v;
@@ -99,7 +112,8 @@ function localMatch(image, last, refs, minimum) {
 }
 
 function regionAppearanceGuard(image, seed) {
-  const anchor = describe(image, seed);
+  let sampled = sumImage(image);
+  const anchor = describe(sampled, seed);
   if (!anchor) return;
   let last = seed,
     recent = anchor,
@@ -111,8 +125,9 @@ function regionAppearanceGuard(image, seed) {
   const trusted = [anchor];
   return function locate(image, raw) {
     age++;
+    sampled = sumImage(image, sampled.sums);
     const valid = raw && raw[2] > raw[0] && raw[3] > raw[1];
-    const patch = valid ? describe(image, raw) : undefined;
+    const patch = valid ? describe(sampled, raw) : undefined;
     const stable = patch
       ? Math.max(...trusted.map((ref) => similarity(ref, patch)))
       : -1;
@@ -133,7 +148,7 @@ function regionAppearanceGuard(image, seed) {
     } else if (!lost || lost % 4 === 0) {
       // A lost tracker can stay locked on the background. Search near the last
       // confirmed target and require a distinct match before reseeding.
-      box = localMatch(image, last, trusted, lost || !local ? 0.75 : 0.64);
+      box = localMatch(sampled, last, trusted, lost || !local ? 0.75 : 0.64);
       if (box) local = true;
     }
     if (!box) {
@@ -142,7 +157,7 @@ function regionAppearanceGuard(image, seed) {
     }
     lost = 0;
     last = box;
-    recent = box === raw ? patch : describe(image, box);
+    recent = box === raw ? patch : describe(sampled, box);
     return box;
   };
 }
