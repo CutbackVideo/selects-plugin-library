@@ -17,7 +17,7 @@ The two exports share the image encoder, memory attention, mask decoder, memory 
 
 ## Build the macOS adapter
 
-Use an empty directory on the build machine. Copy `CoreTracking.m`, `build.sh` and `build-opencv.sh` there first. Use a matching standalone arm64 CPython 3.12 build with headers and NumPy 2 headers. The image-only extension targets macOS 13 and the Core ML adapter targets macOS 15. The scripts use clang, CMake 3.31, Ninja and the [opencv-python 4.12.0.88 source distribution](https://pypi.org/project/opencv-python/4.12.0.88/).
+Use an empty directory on the build machine. Copy `CoreTracking.m`, `build.sh` and `build-opencv.sh` there first. Use a matching standalone arm64 CPython 3.12 build with headers and NumPy 2 headers. The image-only extension targets macOS 12 and the Core ML adapter targets macOS 15. The scripts use clang, CMake 3.31, Ninja and the [opencv-python 4.12.0.88 source distribution](https://pypi.org/project/opencv-python/4.12.0.88/).
 
 ```sh
 sh build.sh

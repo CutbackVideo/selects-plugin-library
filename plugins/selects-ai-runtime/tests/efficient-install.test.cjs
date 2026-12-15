@@ -5,22 +5,40 @@ const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
 const {
-  preferredProvider,
+  trackingPackages,
   treeDigest,
 } = require("../lib/efficient-install.cjs");
 const assets = require("../lib/efficient-assets.json");
 
 test("use one ONNX export on both platforms, including the CPU fallback", () => {
-  assert.equal(preferredProvider("darwin-arm64", "24.0.0"), "coreml");
-  assert.equal(preferredProvider("darwin-arm64", "23.5.0"), "cpu");
-  assert.equal(preferredProvider("win32-x64"), "directml");
-  assert.throws(() => preferredProvider("darwin-x64"));
-  const mac = assets["darwin-arm64"],
-    win = assets["win32-x64"];
+  const mac = assets["darwin-arm64"];
+  const legacy = assets["darwin-arm64-legacy"];
+  const win = assets["win32-x64"];
+  for (const [kernel, packs, provider] of [
+    ["21.0.0", legacy, "cpu"],
+    ["22.1.0", legacy, "cpu"],
+    ["23.5.0", mac, "cpu"],
+    ["24.0.0", mac, "coreml"],
+  ]) {
+    assert.deepEqual(trackingPackages("darwin-arm64", kernel), {
+      ...packs,
+      provider,
+    });
+  }
+  assert.deepEqual(trackingPackages("win32-x64"), {
+    ...win,
+    provider: "directml",
+  });
+  assert.throws(() => trackingPackages("darwin-x64"));
   assert.deepEqual(mac.onnx.files.models, win.onnx.files.models);
+  assert.deepEqual(mac.onnx.files.models, legacy.onnx.files.models);
   assert.equal(mac.base.files.onnxruntime, undefined);
-  assert.notEqual(mac.base.files.numpy.sha256, mac.legacy.files.numpy.sha256);
-  for (const platform of [mac, win]) {
+  assert.notEqual(mac.base.files.numpy.sha256, legacy.base.files.numpy.sha256);
+  assert.notEqual(
+    mac.onnx.files.onnxruntime.sha256,
+    legacy.onnx.files.onnxruntime.sha256,
+  );
+  for (const platform of [mac, legacy, win]) {
     for (const pack of Object.values(platform)) {
       assert.match(pack.sha256, /^[a-f0-9]{64}$/);
       for (const item of Object.values(pack.files)) {

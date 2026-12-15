@@ -11,7 +11,7 @@ tar -xzf "$archive" -C "$dir" opencv-python-4.12.0.88/opencv
 src="$dir/opencv-python-4.12.0.88/opencv"
 build="$dir/build"
 cmake -S "$src" -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
-    -DCMAKE_OSX_DEPLOYMENT_TARGET=13.0 "-DCMAKE_CXX_FLAGS=-ffile-prefix-map=$dir=opencv" \
+    -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 "-DCMAKE_CXX_FLAGS=-ffile-prefix-map=$dir=opencv" \
     "-DCMAKE_C_FLAGS=-ffile-prefix-map=$dir=opencv" \
     -DBUILD_LIST=core,imgproc,python3 -DBUILD_SHARED_LIBS=OFF \
     -DWITH_FFMPEG=OFF -DBUILD_opencv_videoio=OFF -DWITH_AVFOUNDATION=OFF \

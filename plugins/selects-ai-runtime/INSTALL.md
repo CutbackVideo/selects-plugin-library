@@ -171,8 +171,16 @@ Both desktop modes use one runtime revision. `regions.track` and face analysis k
 | Supported desktop | First choice | If acceleration fails |
 | --- | --- | --- |
 | Apple silicon, macOS 15+ | Core ML, FP16 | Fetch the ONNX export once and retry on CPU |
-| Apple silicon, macOS 13–14 | ONNX Runtime CPU, FP32 | Report the error |
+| Apple silicon, macOS 12–14 | ONNX Runtime CPU, FP32 | Report the error |
 | Windows x64 | ONNX Runtime DirectML, FP32, mask decoder on CPU | Retry the same ONNX files on CPU |
+
+The object worker uses the same ONNX graphs on each CPU path. On macOS
+12–13 it installs the universal ONNX Runtime 1.19.2 wheel and NumPy with
+OpenBLAS. The arm64 1.23.2 wheel declares macOS 13 in its file name but
+its inference library targets 13.4. Newer Macs use the smaller arm64 build
+only when CPU execution is needed. The Core ML adapter loads on macOS 15+
+only. These targets describe the manual tracking worker. They do not
+change the dependencies or OS requirements of face analysis.
 
 The installation checks pinned sizes and SHA-256 before unpacking and verifies the full file tree before use. It publishes only verified packs, with separate identities for the interpreter and model. The Windows interpreter uses the embeddable distribution. On macOS the local installer stores a fixed standard library ZIP without compression to keep the installed hash independent of the system zlib. Both platforms extract an allowlist of files from official wheels. Temporary install files are removed on completion or cancellation. See [third-party provenance](THIRD_PARTY.md) for sources and notices.
 

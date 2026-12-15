@@ -148,22 +148,24 @@ async function install(cache, pack, executable, options) {
   }
 }
 
-function preferredProvider(host = platform, release = os.release()) {
-  if (host === "win32-x64") return "directml";
-  if (host === "darwin-arm64")
-    return parseInt(release, 10) >= 24 ? "coreml" : "cpu";
-  throw Error("Unsupported tracking platform");
+function trackingPackages(host = platform, release = os.release()) {
+  if (host === "win32-x64") return { ...assets[host], provider: "directml" };
+  if (host !== "darwin-arm64") throw Error("Unsupported tracking platform");
+  const kernel = parseInt(release, 10);
+  // macOS 12–13 need compatible builds of both NumPy and ONNX Runtime.
+  // The arm64-only ONNX wheel labeled 13.0 actually targets 13.4.
+  if (kernel < 23) return { ...assets["darwin-arm64-legacy"], provider: "cpu" };
+  return { ...assets[host], provider: kernel >= 24 ? "coreml" : "cpu" };
 }
 
-async function preparePrecise(cache, options, provider = preferredProvider()) {
-  const packs = assets[platform];
-  const base =
-    packs.legacy && parseInt(os.release(), 10) < 23 ? packs.legacy : packs.base;
-  const home = await install(cache, base, null, options);
+async function preparePrecise(cache, options, override) {
+  const packs = trackingPackages();
+  const provider = override ?? packs.provider;
+  const home = await install(cache, packs.base, null, options);
   const executable = path.join(home, python);
   const pack = provider === "coreml" ? packs.coreml : packs.onnx;
   const model = await install(cache, pack, executable, options);
   return { home, model, executable, provider };
 }
 
-module.exports = { preparePrecise, preferredProvider, treeDigest, unpack };
+module.exports = { preparePrecise, trackingPackages, treeDigest, unpack };

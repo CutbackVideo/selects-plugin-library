@@ -19,36 +19,11 @@
         },
         "native": {
           "url": "https://github.com/CutbackVideo/selects-plugin-library/releases/download/object-tracker-ti512-v1/native.tgz",
-          "size": 3087216,
-          "sha256": "43b58ae39a16f840be6531d76341c03bfd3b678c4738e027214c6ad697f76ed1"
+          "size": 3094057,
+          "sha256": "e52e1e7d54683de16deacb1ffb77f1d03774137548a7a2330ebbbd158bdc7677"
         }
       },
-      "sha256": "269341efa8cfdc0eb6c34f771821a7fe830239ae6a91d1fac9a3e341bdbba036"
-    },
-    "legacy": {
-      "files": {
-        "python": {
-          "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.12.16%2B20261201-aarch64-apple-darwin-install_only_stripped.tar.gz",
-          "sha256": "36a3944fac60849b70a557f7b3ae6bbe71ffd8776a903b836e9517067de83f65",
-          "size": 25272624
-        },
-        "numpy": {
-          "url": "https://files.pythonhosted.org/packages/66/ee/560deadcdde6c2f90200450d5938f63a34b37e27ebff162810f716f6a230/numpy-2.2.6-cp312-cp312-macosx_11_0_arm64.whl",
-          "size": 14119362,
-          "sha256": "de749064336d37e340f640b05f24e9e3dd678c57318c7289d222a8a2f543e90c"
-        },
-        "pillow": {
-          "url": "https://files.pythonhosted.org/packages/2c/32/7e2ac19b5713657384cec55f89065fb306b06af008cfd87e572035b27119/pillow-11.3.0-cp312-cp312-macosx_11_0_arm64.whl",
-          "size": 4686296,
-          "sha256": "921bd305b10e82b4d1f5e802b6850677f965d8394203d182f078873851dada69"
-        },
-        "native": {
-          "url": "https://github.com/CutbackVideo/selects-plugin-library/releases/download/object-tracker-ti512-v1/native.tgz",
-          "size": 3087216,
-          "sha256": "43b58ae39a16f840be6531d76341c03bfd3b678c4738e027214c6ad697f76ed1"
-        }
-      },
-      "sha256": "79618bed0692ca7398d6966fa669093d1e8bcfb6bc54715fdeeb82b42157d00d"
+      "sha256": "1f4bfeb8c5d622bc46af5c5190e44cf5b4e01660037b6814a732d6307957cfea"
     },
     "coreml": {
       "files": {
@@ -74,6 +49,48 @@
         }
       },
       "sha256": "77647587db231b85e9966b8b58b2cb7e56e0ed2ede3c350af77a7ccb7eb61df2"
+    }
+  },
+  "darwin-arm64-legacy": {
+    "base": {
+      "files": {
+        "python": {
+          "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.12.16%2B20261201-aarch64-apple-darwin-install_only_stripped.tar.gz",
+          "sha256": "36a3944fac60849b70a557f7b3ae6bbe71ffd8776a903b836e9517067de83f65",
+          "size": 25272624
+        },
+        "numpy": {
+          "url": "https://files.pythonhosted.org/packages/66/ee/560deadcdde6c2f90200450d5938f63a34b37e27ebff162810f716f6a230/numpy-2.2.6-cp312-cp312-macosx_11_0_arm64.whl",
+          "size": 14119362,
+          "sha256": "de749064336d37e340f640b05f24e9e3dd678c57318c7289d222a8a2f543e90c"
+        },
+        "pillow": {
+          "url": "https://files.pythonhosted.org/packages/2c/32/7e2ac19b5713657384cec55f89065fb306b06af008cfd87e572035b27119/pillow-11.3.0-cp312-cp312-macosx_11_0_arm64.whl",
+          "size": 4686296,
+          "sha256": "921bd305b10e82b4d1f5e802b6850677f965d8394203d182f078873851dada69"
+        },
+        "native": {
+          "url": "https://github.com/CutbackVideo/selects-plugin-library/releases/download/object-tracker-ti512-v1/native.tgz",
+          "size": 3094057,
+          "sha256": "e52e1e7d54683de16deacb1ffb77f1d03774137548a7a2330ebbbd158bdc7677"
+        }
+      },
+      "sha256": "1782a0a15ba24ef268cb31ac88be409fde3ae29bc19c020d9b10b941f2702da5"
+    },
+    "onnx": {
+      "files": {
+        "models": {
+          "url": "https://github.com/CutbackVideo/selects-plugin-library/releases/download/object-tracker-ti512-v1/onnx.tgz",
+          "size": 67870011,
+          "sha256": "7b057fefb08f6d2a27a5fdd96bfeb4c4d0fac199651eec183985e3985b0acde9"
+        },
+        "onnxruntime": {
+          "url": "https://files.pythonhosted.org/packages/f2/a5/2a02687a88fc8a2507bef65876c90e96b9f8de5ba1f810acbf67c140fc67/onnxruntime-1.19.2-cp312-cp312-macosx_11_0_universal2.whl",
+          "size": 16790434,
+          "sha256": "68e7051bef9cfefcbb858d2d2646536829894d72a4130c24019219442b1dd2ed"
+        }
+      },
+      "sha256": "51fe6b5c8a77aa4b5b76775acdc30c22c7b0bd2db51d397d333fc2e28ed33625"
     }
   },
   "win32-x64": {
