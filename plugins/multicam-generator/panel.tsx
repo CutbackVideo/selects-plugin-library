@@ -133,7 +133,7 @@ const UI_FORMATS = {"en":["seconds","Pro resolution"," \u2014 example camera fra
 const registrationDenied = "The video was generated but could not be added to this project. Check that you have edit access.";
 for (const [language, message] of Object.entries({
   en: registrationDenied,
-  ko: "영상은 생성됐지만 이 프로젝트에 추가하지 못했습니다. 편집 권한을 확인해 주세요.",
+  ko: "\uc601\uc0c1\uc740 \uc0dd\uc131\ub410\uc9c0\ub9cc \uc774 \ud504\ub85c\uc81d\ud2b8\uc5d0 \ucd94\uac00\ud558\uc9c0 \ubabb\ud588\uc2b5\ub2c8\ub2e4. \ud3b8\uc9d1 \uad8c\ud55c\uc744 \ud655\uc778\ud574 \uc8fc\uc138\uc694.",
   de: "Das Video wurde erstellt, konnte aber nicht zum Projekt hinzugefügt werden. Prüfe deine Bearbeitungsrechte.",
   es: "El vídeo se generó, pero no se pudo añadir al proyecto. Comprueba que tienes permiso para editarlo.",
   fr: "La vidéo a été générée, mais n’a pas pu être ajoutée au projet. Vérifiez que vous avez les droits de modification.",
