@@ -10,7 +10,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 
-def serve(address):
+def serve(address, ffmpeg):
     model = None
     with socket.socket(socket.AF_UNIX) as listener:
         Path(address).unlink(missing_ok=True)
@@ -34,6 +34,8 @@ def serve(address):
                     if not data:
                         continue
                     job = json.loads(data)
+                    # Only the runtime that starts the worker chooses the executable.
+                    job['ffmpeg'] = ffmpeg
                     started = time.monotonic()
                     cold = model is None
                     if cold:
@@ -61,6 +63,6 @@ if __name__ == '__main__':
         except BlockingIOError:
             sys.exit(0)
         try:
-            serve(address)
+            serve(address, sys.argv[2])
         finally:
             Path(address).unlink(missing_ok=True)

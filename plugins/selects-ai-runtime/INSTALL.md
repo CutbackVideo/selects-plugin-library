@@ -160,15 +160,18 @@ Windows execution of this new task remains unverified.
 
 The plugin includes the worker source. The host snapshots these files from `plugin.json`. The large offline dependency pack lives under the Selects AI runtime dependency cache for the selected desktop profile. The plugin file size limits stay unchanged.
 
-Build with CPython 3.12, uv, the standalone macOS arm64 CPython 3.12.16 installation, the EfficientTAM checkout at `abcd061ebd3cc6e7527d152d75b890126aaa53f6` and its original Ti-512 weights. Use a new destination. The script checks the source revision, interpreter and checkpoint, stages the dependencies next to the destination and makes the pack visible after the imports succeed.
+Build with CPython 3.12, uv, CMake 3.31, Ninja, Xcode command line tools, the [opencv-python 4.12.0.88 source archive](https://pypi.org/project/opencv-python/4.12.0.88/#files), the standalone macOS arm64 CPython 3.12.16 installation, the EfficientTAM checkout at `abcd061ebd3cc6e7527d152d75b890126aaa53f6` and its original Ti-512 weights. Use a new destination. The script checks the source revision, interpreter and checkpoint, stages the dependencies next to the destination and makes the pack visible after the imports succeed.
 
 ```sh
 python3.12 efficient/package.py --python "$STANDALONE_PYTHON_ROOT" \
+  --opencv "$SOURCES/opencv-python-4.12.0.88.tar.gz" \
   --source "$EFFICIENTTAM_ROOT" --checkpoint "$WEIGHTS/efficienttam_ti_512x512.pt" \
-  --output "$PROFILE/ai-runtime/runtime-cache/dependencies/selects-ai-runtime/efficient-v1"
+  --output "$PROFILE/ai-runtime/runtime-cache/dependencies/selects-ai-runtime/efficient-v2"
 ```
 
-Use the application user-data directory for PROFILE. The source plugin and host with paged motion support must be installed together. Restart the app after installing or removing the pack. A missing pack retains NanoTrack. An invalid pack fails the job. To roll back, close the app, move the pack outside the dependency cache and restart. Existing saved blur coordinates need no model to render.
+The builder verifies the OpenCV archive and compiles only core, imgproc and Python bindings. It excludes video I/O and FFmpeg. Build tools are only needed to assemble the pack. The runtime passes the Selects FFmpeg executable to the worker, which streams BGR frames through a pipe. The fixed BT.601 conversion matches the previous OpenCV decoder on BT.709-tagged material.
+
+Use the application user-data directory for PROFILE. This version ignores the old `efficient-v1` pack, which contains a different decoder. Rebuild into `efficient-v2` to enable EfficientTAM. Do not rename the old pack. The source plugin and host with paged motion support must be installed together. Restart the app after installing or removing the pack. A missing pack retains NanoTrack. An invalid pack fails the job. To roll back, close the app, move the pack outside the dependency cache and restart. Existing saved blur coordinates need no model to render.
 
 Only desktop `regions.follow` selects this pack. Face recognition, lower-level `regions.track`, the browser CSRT engine and other platforms retain their existing routes. The app prepares clips exceeding HD and edited pictures as an HD video without audio. For each direction the worker uses a grid of up to 12 samples per second and always includes both endpoints. It adapts the spacing to the last completed box motion and size change, with one frame prefetched. Small targets get more frequent samples. If the first three masks include one exceeding 130% of the seed area, that pass stays at the full grid rate. Sources below 12 fps retain every frame. Only pixel-identical resized inputs share image features. It skips interpolation across missing detections. A private Unix socket serializes requests. A fresh mask state starts for each seed, and the cached model exits after 40 idle seconds. A canceled or disconnected job stops on its next sample. The caller rejects incomplete results. Runtime job diagnostics contain per-pass timing and memory counters.
 
@@ -180,7 +183,7 @@ The worker sends corrections in small batches and reports only their count, proc
 
 The Ti-512 worker overlaps GPU tracking with CPU preparation of one upcoming sample. Reverse decoding keeps up to eight raw frames. Cross-attention reuses only a shared prefix of spatial entries with identical identities and ages. Fixed projection buffers are local to a pass. Object pointers are recomputed on every step. The ratio of `reusedSpatialEntries` to `totalSpatialEntries` measures projection reuse. It does not measure the fraction of inference time saved. `wallSeconds` includes decoding and mask processing. Decoding can overlap inference.
 
-Set `PACK` to the installed `efficient-v1` directory and run these checks in the plugin directory.
+Set `PACK` to the installed `efficient-v2` directory and run these checks in the plugin directory.
 
 ```sh
 "$PACK/python/bin/python3.12" -IB tests/test_efficient_inference.py

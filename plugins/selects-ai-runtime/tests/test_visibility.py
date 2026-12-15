@@ -4,6 +4,7 @@ from pathlib import Path
 import sys
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 import cv2
 import numpy as np
@@ -11,20 +12,6 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'efficient'))
 from frames import ClipReader
 from visibility import Identity, channels, locate, third
-
-
-class MockCapture:
-    def __init__(self):
-        self.index = -1
-        self.retrieved = []
-
-    def grab(self):
-        self.index += 1
-        return True
-
-    def retrieve(self):
-        self.retrieved.append(self.index)
-        return True, np.full((16, 16, 3), (10, 170, 30), np.uint8)
 
 
 class VisibilityTests(unittest.TestCase):
@@ -39,9 +26,19 @@ class VisibilityTests(unittest.TestCase):
         self.send = collect
         self.addCleanup(self.executor.shutdown)
 
+    def make_reader(self):
+        spawn = patch('frames.subprocess.Popen')
+        self.addCleanup(spawn.stop)
+        self.open = spawn.start()
+        self.pipe = self.open.return_value.stdout
+        self.pipe.read.return_value = bytes([10, 170, 30]) * 256
+        spec = dict(displayWidth=16, displayHeight=16, frameCount=264, fps=30, ffmpeg='/app/ffmpeg')
+        reader = ClipReader('test clip.mp4', spec, self.executor)
+        self.addCleanup(reader.close)
+        return reader
+
     def test_nonzero_start_and_prefetch_do_not_retain_the_whole_clip(self):
-        cap = MockCapture()
-        reader = ClipReader(cap, {'displayWidth': 16, 'displayHeight': 16}, self.executor)
+        reader = self.make_reader()
         identity = Identity(reader, 30, 240, self.send)
         ticks = [*range(0, 239, 13), 239]
         future = self.executor.submit(reader.read, 24)
@@ -54,7 +51,15 @@ class VisibilityTests(unittest.TestCase):
             identity.submit(frame, [0., 0., 1., 1.] * n, 7, .9)
             first = frame
         result = identity.finish()
-        self.assertEqual(cap.retrieved, list(range(24, 264)))
+        self.open.assert_called_once()
+        cmd = self.open.call_args.args[0]
+        self.assertEqual(cmd[0], '/app/ffmpeg')
+        self.assertEqual(cmd[cmd.index('-ss') + 1], '0.8')
+        # The queue limit belongs to the raw video output, not the compressed input.
+        queue = cmd.index('-thread_queue_size')
+        self.assertGreater(queue, cmd.index('-i'))
+        self.assertEqual(cmd[queue + 1], '1')
+        self.assertEqual(self.pipe.read.call_count, 240)
         self.assertEqual(self.edits, [])
         self.assertNotIn('edits', result)
         self.assertNotIn('state', result)
@@ -62,12 +67,12 @@ class VisibilityTests(unittest.TestCase):
         self.assertLessEqual(result['peak'], 27)
         self.assertFalse(reader.retained)
 
-    def test_default_path_does_not_retrieve_skipped_frames(self):
-        cap = MockCapture()
-        reader = ClipReader(cap, {'displayWidth': 16, 'displayHeight': 16}, self.executor)
+    def test_default_path_streams_without_retaining_skipped_frames(self):
+        reader = self.make_reader()
         for i in (5, 18, 27):
             reader.read(i)
-        self.assertEqual(cap.retrieved, [5, 18, 27])
+        self.open.assert_called_once()
+        self.assertEqual(self.pipe.read.call_count, 23)
         self.assertIsNone(reader.retained)
 
     def test_hide_distractor_and_require_two_matching_observations(self):

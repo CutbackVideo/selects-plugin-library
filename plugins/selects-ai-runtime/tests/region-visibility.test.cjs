@@ -11,7 +11,9 @@ test("visibility edits use the final timeline, update review, and leave the seed
     matchWidth: 192, fps: 30, displayWidth: 640, displayHeight: 360,
   };
   const seen = [];
-  t.mock.method(efficient, "efficientTrack", async (input, signal, notify, report) => {
+  t.mock.method(efficient, "efficientTrack", async (input, signal, notify, report, python, ffmpeg) => {
+    assert.equal(python, "python");
+    assert.equal(ffmpeg, "/Selects App/bin/ffmpeg");
     seen.push(input.confirm);
     const edits = input.confirm ? [, null, recovered] : [];
     report(input.confirm ? { identity: { corrections: 2 } } : {});
@@ -21,7 +23,7 @@ test("visibility edits use the final timeline, update review, and leave the seed
     const followInput = { ...config, ...overrides };
     return follow(
       { follow: followInput, source: { path: "fixture" }, sourceRange: { startSeconds: 1 } },
-      "", new AbortController().signal, undefined, undefined,
+      "/Selects App/bin/ffmpeg", new AbortController().signal, undefined, undefined,
       selectTracker(followInput, { efficientPython: "python" }),
     );
   };

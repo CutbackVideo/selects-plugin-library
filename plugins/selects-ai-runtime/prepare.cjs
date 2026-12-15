@@ -49,7 +49,7 @@ async function main() {
     const tools = { ffmpeg: await resolveRuntimeTool(argument('--ffmpeg')) };
     const config = { tools };
     if (task === 'regions.follow' && process.platform === 'darwin' && process.arch === 'arm64') {
-      const root = path.resolve(argument('--cache'), 'efficient-v1');
+      const root = path.resolve(argument('--cache'), 'efficient-v2');
       const installed = await fs.lstat(root).catch(err => {
         if (err.code !== 'ENOENT') throw err;
       });

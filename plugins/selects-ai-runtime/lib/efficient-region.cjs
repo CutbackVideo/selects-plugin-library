@@ -27,10 +27,10 @@ function interval(rect, offsets, absent, last, frame, final) {
 
 const directory = path.resolve(__dirname, "../efficient");
 
-async function connect(signal, python) {
+async function connect(signal, python, ffmpeg) {
   const { ino, mtimeMs } = await fs.stat(path.join(directory, "worker.py"));
   const key = createHash("sha256")
-    .update(JSON.stringify([directory, python, ino, mtimeMs]))
+    .update(JSON.stringify([directory, python, ffmpeg, ino, mtimeMs]))
     .digest("hex")
     .slice(0, 20);
   const base = "/tmp/selects-dam-" + process.getuid() + "-" + key;
@@ -56,7 +56,7 @@ async function connect(signal, python) {
     if (!worker) {
       worker = spawn(
         python,
-        ["-IB", path.join(directory, "worker.py"), address],
+        ["-IB", path.join(directory, "worker.py"), address, ffmpeg],
         {
           stdio: "ignore",
           detached: true,
@@ -104,7 +104,7 @@ function validBox(box) {
   );
 }
 
-async function efficientTrack(input, signal, progress, report, python) {
+async function efficientTrack(input, signal, progress, report, python, ffmpeg) {
   const { region, frameCount } = input;
   const { x, y, width, height } = region;
   const rect = [x, y, x + width, y + height];
@@ -119,7 +119,7 @@ async function efficientTrack(input, signal, progress, report, python) {
       dy = t - y;
     offsets.set([dx, dy, r - rect[2] - dx, b - rect[3] - dy], frame * 4);
   }
-  const socket = await connect(signal, python);
+  const socket = await connect(signal, python, ffmpeg);
   socket.setTimeout(90_000, () =>
     socket.destroy(Error("Tracking worker timed out")),
   );

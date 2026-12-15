@@ -80,6 +80,7 @@ async function follow(
               notify,
               report,
               tracker.python,
+              ffmpeg,
             )
           : await trackRegion(
               {

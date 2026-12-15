@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+import subprocess
 from time import monotonic
 
 import cv2
@@ -9,9 +10,11 @@ import torch
 
 
 class ClipReader:
-    def __init__(self, capture, spec, executor):
+    def __init__(self, source, spec, executor):
         self.executor = executor
-        self.capture = capture
+        self.source = source
+        self.spec = spec
+        self.process = None
         self.frame_shape = (spec['displayHeight'], spec['displayWidth'])
         self.position = 0
         self.seconds = 0.0
@@ -21,27 +24,49 @@ class ClipReader:
         self.mean = torch.tensor((.485, .456, .406))[:, None, None]
         self.std = torch.tensor((.229, .224, .225))[:, None, None]
 
+    def close(self):
+        if self.process is None:
+            return
+        process, self.process = self.process, None
+        process.stdout.close()
+        process.terminate()
+        try:
+            process.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+
+    def seek(self, index):
+        self.close()
+        h, w = self.frame_shape
+        # Match OpenCV's BGR conversion even for sources tagged BT.709.
+        # CFR input is already aligned to the source frame grid by the host.
+        self.process = subprocess.Popen([
+            self.spec['ffmpeg'], '-nostdin', '-v', 'error', '-threads', '2', '-filter_threads', '1',
+            '-protocol_whitelist', 'file,pipe', '-format_whitelist', 'mov,matroska,webm,avi,mpegts,mxf',
+            '-ss', str(index / self.spec['fps']), '-i', self.source, '-map', '0:v:0',
+            '-frames:v', str(self.spec['frameCount'] - index), '-fps_mode', 'passthrough',
+            '-vf', f'scale={w}:{h}:in_color_matrix=bt601', '-pix_fmt', 'bgr24',
+            # Limit queued full-size BGR packets while inference reads from the pipe.
+            '-threads:v', '1', '-thread_queue_size', '1', '-f', 'rawvideo', 'pipe:1',
+        ], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        self.position = index
+
     def read(self, index):
         started = monotonic()
-        seek = index < self.position or index - self.position > 240
-        if seek and not self.capture.set(cv2.CAP_PROP_POS_FRAMES, index):
-            raise RuntimeError(f'Cannot seek to frame {index}')
-        if seek:
-            self.position = index
-        # Retain only samples between two consecutive proposals, plus the
-        # next prefetch. Ignore everything before the first requested frame.
-        first = self.position if self.position else index
+        if self.process is None or index < self.position or index - self.position > 240:
+            self.seek(index)
+        h, w = self.frame_shape
+        size = h * w * 3
         while self.position <= index:
-            if not self.capture.grab():
-                raise RuntimeError(f'Cannot decode frame {self.position}')
+            raw = self.process.stdout.read(size)
+            if len(raw) != size:
+                raise RuntimeError(f'Incomplete FFmpeg frame {self.position}')
             self.position += 1
-            keep = self.retained is not None and self.position > first
-            if self.position <= index and not keep:
+            if self.retained is None and self.position <= index:
                 continue
-            ok, frame = self.capture.retrieve()
-            if not ok or frame.shape[:2] != self.frame_shape:
-                raise RuntimeError(f'Invalid decoded frame {self.position - 1}')
-            if keep:
+            frame = np.frombuffer(raw, np.uint8).reshape(h, w, 3)
+            if self.retained is not None:
                 self.retained.append(frame)
                 self.peak_retained = max(self.peak_retained, len(self.retained))
         rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
@@ -125,11 +150,10 @@ class FrameView:
 
 @contextmanager
 def streaming_frames(source, image_size, spec):
-    capture = cv2.VideoCapture(str(source), cv2.CAP_FFMPEG, [cv2.CAP_PROP_N_THREADS, 2])
+    executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='tracker-frames')
+    reader = ClipReader(source, spec, executor)
     try:
-        if not capture.isOpened():
-            raise RuntimeError(f'Cannot open {source}')
-        with ThreadPoolExecutor(max_workers=1, thread_name_prefix='tracker-frames') as executor:
-            yield FrameView(ClipReader(capture, spec, executor), image_size, range(spec['frameCount']))
+        with executor:
+            yield FrameView(reader, image_size, range(spec['frameCount']))
     finally:
-        capture.release()
+        reader.close()

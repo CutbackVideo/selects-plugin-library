@@ -164,27 +164,40 @@ class InferenceTests(unittest.TestCase):
             self.assertEqual(frames.repeats, len(ticks) - 1)
             self.assertIsNone(frames.pending)
 
-    def test_abort_joins_prefetch_before_releasing_capture(self):
+    @patch('frames.subprocess.Popen')
+    def test_abort_joins_prefetch_before_releasing_decoder(self, spawn):
         class Aborted(Exception):
             pass
 
-        def read():
-            return True, np.zeros((4, 4, 3), dtype=np.uint8)
+        proc = spawn.return_value
+        proc.stdout.read.return_value = bytes(48)
 
         def verify_release():
             self.assertTrue(view.pending[1].done())
-            self.assertEqual(capture.retrieve.call_count, 2)
+            self.assertEqual(proc.stdout.read.call_count, 2)
 
-        with patch('frames.cv2.VideoCapture') as open_video:
-            capture = open_video.return_value
-            capture.retrieve.side_effect = read
-            capture.release.side_effect = verify_release
-            spec = dict(frameCount=12, displayHeight=4, displayWidth=4)
-            with self.assertRaises(Aborted):
-                with streaming_frames('unused', 4, spec) as view:
-                    view[0]
-                    raise Aborted()
-            capture.release.assert_called_once()
+        proc.stdout.close.side_effect = verify_release
+        spec = dict(frameCount=12, displayHeight=4, displayWidth=4, fps=24, ffmpeg='/app/ffmpeg')
+        with self.assertRaises(Aborted):
+            with streaming_frames('unused', 4, spec) as view:
+                view[0]
+                raise Aborted()
+        proc.stdout.close.assert_called_once()
+        proc.terminate.assert_called_once()
+        proc.wait.assert_called_once()
+
+    @patch('frames.subprocess.Popen')
+    def test_backward_seek_restarts_decoder_and_rejects_short_reads(self, spawn):
+        proc = spawn.return_value
+        proc.stdout.read.side_effect = [bytes([1, 2, 3]) * 16, bytes(47)]
+        spec = dict(frameCount=12, displayHeight=4, displayWidth=4, fps=24, ffmpeg='/app/ffmpeg')
+        with streaming_frames('unused', 4, spec) as view:
+            self.assertEqual(view.reader.read(10)[0, 0].tolist(), [3, 2, 1])
+            with self.assertRaisesRegex(RuntimeError, 'Incomplete FFmpeg frame 6'):
+                view.reader.read(6)
+        self.assertEqual(proc.wait.call_count, 2)
+        cmd = spawn.call_args.args[0]
+        self.assertEqual(cmd[cmd.index('-ss') + 1], '0.25')
 
     def test_dam_only_counts_largest_disconnected_region(self):
         chosen = np.zeros((32, 48), dtype=bool)
