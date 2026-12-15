@@ -4,16 +4,17 @@ const run = require("node:util").promisify(execFile);
 const { grayImage, followRegion } = require("../lib/follow-region.cjs");
 const { trackRegion } = require("./regions-track.cjs");
 const efficient = require("../lib/efficient-region.cjs");
-// The prepared model pack determines the engine. Keep this decision local to
-// the tracking job so the desktop worker needs no ambient environment flags.
-function selectTracker({ direction, seed, frameCount, fps }, { efficientPython }) {
-  if (!efficientPython)
+// Face corrections and callers without a manual tracking mode keep NanoTrack.
+function selectTracker({ direction, seed, frameCount, fps, trackingMode }, { trackerCache }) {
+  if (trackingMode === undefined || trackingMode === "fast")
     return { engine: "nanotrack", verification: "not-applicable" };
+  if (trackingMode !== "accurate" || !trackerCache)
+    throw Error("Invalid tracking mode or cache");
   let verification = "enabled";
   if (direction === "before" || seed?.anchor !== 0) verification = "direction";
   else if (fps < 24 || fps > 30) verification = "frame-rate";
   else if (frameCount < 2) verification = "single-frame";
-  return { engine: "efficienttam-dam", verification, python: efficientPython };
+  return { engine: "efficienttam-dam", verification, cache: trackerCache };
 }
 
 async function follow(
@@ -23,6 +24,7 @@ async function follow(
   progress = () => {},
   report = () => {},
   tracker,
+  emit,
 ) {
   const { fps, displayWidth, displayHeight } = input.follow;
   let finishedFrames = 0;
@@ -68,7 +70,7 @@ async function follow(
           progress(
             Math.min(input.follow.frameCount, finishedFrames + completed),
           );
-        const result = tracker.python
+        const result = tracker.cache
           ? await efficient.efficientTrack(
               {
                 ...tracking,
@@ -79,8 +81,9 @@ async function follow(
               signal,
               notify,
               report,
-              tracker.python,
+              tracker,
               ffmpeg,
+              emit,
             )
           : await trackRegion(
               {

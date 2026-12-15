@@ -101,8 +101,11 @@ test('the committed web runtime is the current build of its source', () => {
 test('web runtime pins the desktop YuNet model and npm ONNX Runtime Web files', async () => {
   const runtime = await loadWebRuntime();
   assert.equal(runtime.contractVersion, 1);
-  // objects.detect runs on desktop only.
-  assert.deepEqual(new Set(runtime.tasks), new Set(Object.keys(require('../runtime.json').tasks).filter(task => task !== 'objects.detect')));
+  // Object detection and the precise model download belong to desktop only.
+  const tasks = require('../runtime.json').tasks;
+  assert.deepEqual(tasks['regions.precise'], { preparationOnly: true });
+  const desktopOnly = new Set(['objects.detect', 'regions.precise']);
+  assert.deepEqual(new Set(runtime.tasks), new Set(Object.keys(tasks).filter(task => !desktopOnly.has(task))));
   const yunet = MODELS['faces.detect'], lightAsd = MODELS['speakers.detect'], rvm = MODELS['person.matte'];
   assert.deepEqual(runtime.assets.yunet, { url: yunet.url, size: yunet.size, sha256: yunet.sha256 });
   assert.deepEqual(runtime.assets.lightAsd, { path: lightAsd.bundled, size: lightAsd.size, sha256: lightAsd.sha256 });

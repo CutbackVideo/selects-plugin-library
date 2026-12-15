@@ -1,62 +1,20 @@
-"""One forward pass in the requested direction, with fresh state per seed."""
-from functools import lru_cache
-import hashlib
+"""Single-object EfficientTAM Ti-512. One implementation for Core ML and ONNX."""
+
 import math
-from pathlib import Path
-import resource
-import time
-import sys
+from time import monotonic
 
 import cv2
 import numpy as np
-import torch
-from efficient_track_anything import efficienttam_video_predictor
-from efficient_track_anything.build_efficienttam import build_efficienttam_video_predictor
 
-from attention import install_cross_attention
-from cocoa_memory import scope_model_temporaries
-from dam import DamEfficientPredictor, prune_history
 from adaptive import AdaptiveFrames
-from visibility import Identity
+from dam import Memory, spatial_memory
 from frames import streaming_frames
-from package import DIGEST
-
-MPS_CAP = 1_500_000_000
-
-
-def load_frames(video_path, image_size, **kwargs):
-    if video_path.image_size != image_size:
-        raise ValueError('Unexpected model resolution')
-    return video_path, *video_path.frame_shape
-
-
-def load():
-    checkpoint = Path(sys.prefix).parent / 'efficienttam.pt'
-    with checkpoint.open('rb') as fp:
-        if hashlib.file_digest(fp, 'sha256').hexdigest() != DIGEST:
-            raise ValueError('Invalid EfficientTAM model')
-    torch.set_num_threads(2)
-    torch.set_num_interop_threads(1)
-    cv2.setNumThreads(2)
-    torch.mps.set_per_process_memory_fraction(MPS_CAP / torch.mps.recommended_max_memory())
-    efficienttam_video_predictor.load_video_frames = load_frames
-    model = build_efficienttam_video_predictor('configs/efficienttam/efficienttam_ti_512x512.yaml',
-                                              str(checkpoint), device='mps')
-    model.fill_hole_area = 0
-    model.__class__ = DamEfficientPredictor
-    install_cross_attention(model, 128)
-    scope_model_temporaries(model)
-    # The prompt grid depends only on the frozen weights and fixed 512px input.
-    encoder = model.sam_prompt_encoder
-    encoder.get_dense_pe = lru_cache(maxsize=1)(encoder.get_dense_pe)
-    import exact_window
-    exact_window.install(model.image_encoder.trunk)
-    return model
+from visibility import Identity
 
 
 def sampling(count, fps):
-    # Round absolute sample times to avoid cumulative drift at fractional rates.
-    if fps <= 12:
+    # Round absolute sample times to avoid drift at fractional frame rates.
+    if fps <= 12 or count <= 1:
         return range(count)
     indices = [round(i * fps / 12) for i in range(math.ceil((count - 1) * 12 / fps))]
     if indices[-1] != count - 1:
@@ -64,74 +22,119 @@ def sampling(count, fps):
     return indices
 
 
-@torch.inference_mode()
-def track(model, job, send):
-    start = time.monotonic()
-    w, h = job['displayWidth'], job['displayHeight']
-    first = job['startSeconds'] * job['fps']
-    n = job['frameCount']
-    if not (2 <= n <= 1_000_000 and 0 < job['fps'] <= 1000 and first >= 0
-            and abs(first - round(first)) < .001 and w * h <= 1280 * 720):
-        raise ValueError('Unsupported tracker range')
-    indices = sampling(n, job['fps'])
-    first = round(first)
-    positions = (range(first + n - 1, first - 1, -1) if job['reverse'] else range(first, first + n))
-    seed = np.asarray(job['rect'], dtype=np.float32) * np.asarray([w, h, w, h], dtype=np.float32)
-    peak = records = tensor = 0
-    model.start_dam_session()
-    with streaming_frames(job['path'], model.image_size, {**job, 'frameCount': first + n}) as video:
-        data = AdaptiveFrames(video.reader, model.image_size, positions, indices, job['fps'], job['rect'])
-        identity = Identity(video.reader, job['fps'], n, send) if job.get('confirm') else None
-        state = model.init_state(data, offload_video_to_cpu=True, offload_state_to_cpu=True)
-        model.add_new_points_or_box(state, frame_idx=0, obj_id=1, box=seed)
-        # Commit the seed before reading it back from CPU-offloaded state.
-        # Without this fence, the second MPS mask can cover the entire image.
-        torch.mps.synchronize()
-        iterator = model.propagate_in_video(state, start_frame_idx=0, max_frame_num_to_track=len(indices) - 1)
-        try:
-            # The predictor receives an upper bound. Only real samples advance
-            # its memory, and the last source frame always terminates the pass.
-            for i in range(len(indices)):
-                index, ids, logits = next(iterator)
-                frame = data.frame
-                if index != i or ids != [1]:
-                    raise RuntimeError('Invalid tracking order')
-                mask = (logits[0, 0] > 0).cpu().numpy()
-                bounds = cv2.boundingRect(mask.view(np.uint8))
-                model.finish_memory(state, i, bool(bounds[2]))
-                box = None
-                if bounds[2]:
-                    if frame < n - 1:
-                        model.accept_frame(state, i, mask, bounds)
-                    x, y, width, height = bounds
-                    box = [x / w, y / h, (x + width) / w, (y + height) / h]
-                torch.mps.synchronize()
-                records = max(records, prune_history(model, state, i))
-                peak = max(peak, torch.mps.driver_allocated_memory())
-                tensor = max(tensor, torch.mps.current_allocated_memory())
-                if peak > MPS_CAP:
-                    raise MemoryError('MPS allocation limit')
-                data.observe(i, box)
-                sample = {'frame': frame, 'box': box}
-                if identity and frame:
-                    sample['confirm'] = True
-                proposals = send(sample)
-                if identity:
-                    rec = model._dam_outputs(state)['non_cond_frame_outputs'].get(i)
-                    score = round(float(rec['object_score_logits'].item()), 3) if rec else None
-                    quality = round(float(model.last_candidates[2].max().item()), 3)
-                    identity.submit(frame, proposals, 8 if score is None else score, quality)
-                if frame == n - 1:
-                    break
-        finally:
-            skipped = model.memory_skipped
-            reused, total = model.projections.reused, model.projections.total
-            iterator.close()
-            model.start_dam_session()
-        diagnostics = {'identity': identity.finish()} if identity else {}
-        return dict(**diagnostics, samples=i + 1, denseStart=data.protected, skippedMemory=skipped,
-                    reusedImages=data.repeats, decodedFramesPeak=video.reader.peak_cached, damRecordsPeak=records,
-                    reusedSpatialEntries=reused, totalSpatialEntries=total,
-                    mpsDriverBytes=peak, mpsTensorBytes=tensor, sourceFirstFrame=first, inputSize=[w, h],
-                    workerPeakRss=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
-                    decodeSeconds=video.reader.seconds, wallSeconds=time.monotonic() - start)
+def box_prompt(c, rect):
+    corners = np.array(rect, np.float32).reshape(2, 2)
+    position = (2 * ((corners * 512 + 0.5) / 512) - 1) @ c["gauss"] * (2 * np.pi)
+    tokens = np.concatenate((np.sin(position), np.cos(position)), axis=1)
+    return np.concatenate((tokens + c["corners"], c["pad"]))[None]
+
+
+def select_mask(masks, scores, initial):
+    if initial:
+        # Prefer the single-mask prompt if its border is stable.
+        high, low = (masks[0] > 0.05).sum(), (masks[0] > -0.05).sum()
+        if not low or high / low >= 0.98:
+            return 0
+    return 1 + int(scores[1:].argmax())
+
+
+class Predictor:
+    def __init__(self, engine, rect, size):
+        self.engine = engine
+        self.size = size
+        self.memory = Memory(engine.constants)
+        self.prompt = box_prompt(engine.constants, rect)
+        self.follow = np.repeat(engine.constants["pad"][None], 2, axis=1)
+        self.previous = None
+        self.reused = 0
+
+    def step(self, index, pixels, final=False):
+        c, run = self.engine.constants, self.engine.run
+        if pixels is self.previous:
+            self.reused += 1
+        else:
+            self.image = run("vision", pixels=pixels[None])["features"]
+        self.previous = pixels
+        image = self.image
+        if not index:
+            fused = image + c["no"].reshape(1, 256, 1, 1)
+        else:
+            query = image.reshape(256, -1).T + c["pos"]
+            fused = run("attend", query=query[None], history=self.memory.history(index))["fused"]
+        pred = run("decode", image=fused, prompts=self.follow if index else self.prompt)
+        masks, scores = pred["masks"][0], pred["quality"][0]
+        obj = float(pred["score"][0, 0])
+        chosen = select_mask(masks, scores, not index)
+        low = masks[chosen] if obj > 0 else np.full((128, 128), -1024, np.float32)
+        mask = cv2.resize(low, self.size) > 0
+        bounds = cv2.boundingRect(mask.view(np.uint8))
+
+        def encode(prompt):
+            high = cv2.resize(low, (512, 512))
+            probability = (
+                (high > 0).astype(np.float32)
+                if prompt
+                else 1 / (1 + np.exp(np.clip(-high, -75, 75)))
+            )
+            spatial = run("write", image=image, mask=(probability * 20 - 10)[None, None])["spatial"]
+            pointer = pred["pointers"][0, chosen if index else 0].copy()
+            if not index and obj <= 0:
+                pointer = c["no_pointer"]
+            return spatial_memory(spatial), pointer
+
+        if not final:
+            self.memory.update(index, encode, chosen, masks, scores, mask, bounds)
+        box = None
+        if bounds[2]:
+            w, h = self.size
+            x, y, bw, bh = bounds
+            box = [x / w, y / h, (x + bw) / w, (y + bh) / h]
+        quality = float(scores[1:].max() if index else scores[chosen])
+        return box, obj, quality
+
+
+def check_acceleration(engine):
+    """Exercise all four blocks. Broken GPU kernels can silently suppress every box."""
+    rect = [0.25, 0.25, 0.75, 0.75]
+    pixels = np.full((3, 512, 512), -1, dtype=np.float32)
+    pixels[:, 128:384, 128:384] = 1
+    probe = Predictor(engine, rect, (512, 512))
+    for i in range(2):
+        box, _, _ = probe.step(i, pixels, final=i == 1)
+        if not box or max(abs(x - y) for x, y in zip(box, rect)) > 0.05:
+            raise RuntimeError("Tracking provider failed the mask check")
+    engine.seconds.clear()
+
+
+def track(engine, job, send):
+    start = monotonic()
+    n, fps = job["frameCount"], job["fps"]
+    first = round(job["startSeconds"] * fps)
+    ticks = sampling(n, fps)
+    positions = range(first + n - 1, first - 1, -1) if job["reverse"] else range(first, first + n)
+    predictor = Predictor(engine, job["rect"], (job["displayWidth"], job["displayHeight"]))
+    with streaming_frames(job["path"], 512, {**job, "frameCount": first + n}) as video:
+        frames = AdaptiveFrames(video.reader, 512, positions, ticks, fps, job["rect"])
+        identity = Identity(video.reader, fps, n, send) if job["confirm"] else None
+        for i in range(len(ticks)):
+            pixels = frames[i]
+            frame = frames.frame
+            box, obj, quality = predictor.step(i, pixels, frame == n - 1)
+            frames.observe(i, box)
+            proposals = send(dict(frame=frame, box=box, confirm=bool(frame and identity)))
+            if identity:
+                identity.submit(frame, proposals, round(obj, 3) if i else 8, round(quality, 3))
+            if frame == n - 1:
+                break
+        verification = identity.finish() if identity else {}
+    return dict(
+        samples=i + 1,
+        identity=verification,
+        reusedImages=predictor.reused,
+        denseStart=frames.protected,
+        damRecordsPeak=predictor.memory.peak,
+        decodeSeconds=video.reader.seconds,
+        compute=dict(engine.seconds),
+        provider=engine.provider,
+        wallSeconds=monotonic() - start,
+    )

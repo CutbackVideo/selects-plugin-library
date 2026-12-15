@@ -1,5 +1,3 @@
-"""Run with the offline EfficientTAM pack's python3.12 -IB."""
-import copy
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import sys
@@ -10,78 +8,15 @@ from unittest.mock import patch
 
 import cv2
 import numpy as np
-import torch
-from efficient_track_anything.modeling.sam.transformer import RoPEAttention
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'efficient'))
-from attention import MemoryProjections, install_cross_attention
-from dam import diverges
+from dam import Memory, diverges, spatial_memory
 from frames import FrameView, streaming_frames
 from adaptive import AdaptiveFrames
 from inference import sampling
 
 
 class InferenceTests(unittest.TestCase):
-    @torch.inference_mode()
-    def test_cached_attention_matches_fresh_projections(self):
-        torch.manual_seed(0)
-        reference = RoPEAttention(embedding_dim=16, num_heads=1, kv_in_dim=8,
-                                  rope_k_repeat=True, feat_sizes=(4, 4)).eval()
-        attention = copy.deepcopy(reference)
-        model = SimpleNamespace(num_maskmem=3, max_obj_ptrs_in_encoder=4, hidden_dim=16, mem_dim=8,
-                                memory_attention=SimpleNamespace(layers=[
-                                    SimpleNamespace(cross_attn_image=attention)]),
-                                projections=MemoryProjections())
-        install_cross_attention(model, 8)
-        a, b, c = [torch.randn(1, 16, 8) for _ in range(3)]
-        sequences = [
-            ([(2, a)], 2, 0),
-            ([(2, a), (0, b)], 4, 1),
-            ([(2, a), (0, b)], 2, 2),
-            ([(2, a), (1, b), (0, c)], 6, 1),
-            ([(2, c), (0, b)], 2, 0),
-        ]
-        buffers = None
-        for memory, pointers, expected_prefix in sequences:
-            model.projections.advance(memory)
-            self.assertEqual(model.projections.prefix, expected_prefix)
-            query = torch.randn(1, 16, 16)
-            # Pointer values change even if every spatial frame stays the same.
-            tail = torch.randn(1, pointers, 8)
-            key = torch.cat([x + age for age, x in memory] + [tail], 1)
-            value = torch.cat([x for _, x in memory] + [tail], 1)
-            actual = attention(query, key, value, num_k_exclude_rope=pointers)
-            expected = reference(query, key, value, num_k_exclude_rope=pointers)
-            torch.testing.assert_close(actual, expected)
-            if buffers is not None:
-                self.assertIs(buffers, model.projections.buffers[attention])
-            buffers = model.projections.buffers[attention]
-
-    @torch.inference_mode()
-    def test_full_history_uses_wider_tiles_without_dropping_keys(self):
-        torch.manual_seed(42)
-        reference = RoPEAttention(embedding_dim=16, num_heads=1, kv_in_dim=8,
-                                  rope_k_repeat=True, feat_sizes=(32, 32)).eval()
-        attention = copy.deepcopy(reference)
-        model = SimpleNamespace(num_maskmem=3, max_obj_ptrs_in_encoder=4, hidden_dim=16, mem_dim=8,
-                                memory_attention=SimpleNamespace(layers=[
-                                    SimpleNamespace(cross_attn_image=attention)]),
-                                projections=MemoryProjections())
-        install_cross_attention(model, 128)
-        first = torch.randn(1, 1024, 8)
-        for pointers, calls in ((2, 8), (8, 4), (10, 4), (2, 8)):
-            query = torch.randn(1, 1024, 16)
-            next_frame = torch.randn_like(first)
-            model.projections.advance([(2, first), (0, next_frame)])
-            ptr = torch.randn(1, pointers, 8)
-            full = torch.cat([first, next_frame, ptr], 1)
-            with patch('attention.scaled_dot_product_attention',
-                       wraps=torch.nn.functional.scaled_dot_product_attention) as sdpa:
-                actual = attention(query, full, full, num_k_exclude_rope=pointers)
-                self.assertEqual(sdpa.call_count, calls)
-            expected = reference(query, full, full, num_k_exclude_rope=pointers)
-            torch.testing.assert_close(actual, expected)
-
     def test_prefetch_is_bounded_and_preserves_reverse_order(self):
         for order in (range(19), range(18, -1, -1)):
             calls = []
@@ -153,15 +88,14 @@ class InferenceTests(unittest.TestCase):
             reader = SimpleNamespace(frame_shape=(4, 4), executor=executor, mean=0,
                                      std=1, peak_cached=0, read=lambda i: np.zeros((4, 4, 3), np.uint8))
             frames = AdaptiveFrames(reader, 4, range(120), ticks, 24, seed)
-            frames[0]
+            initial = frames[0]
             for i, frame in enumerate(ticks):
                 if i:
-                    self.assertTrue(frames.reuse_identical(i))
+                    self.assertIs(frames[i], initial)
                 self.assertEqual(frames.frame, frame)
                 box = [278/640, 83/360, 439/640, 207/360] if i else [265/640, 85/360, 419/640, 208/360]
                 frames.observe(i, box)
             self.assertTrue(frames.protected)
-            self.assertEqual(frames.repeats, len(ticks) - 1)
             self.assertIsNone(frames.pending)
 
     @patch('frames.subprocess.Popen')
@@ -199,6 +133,38 @@ class InferenceTests(unittest.TestCase):
         cmd = spawn.call_args.args[0]
         self.assertEqual(cmd[cmd.index('-ss') + 1], '0.25')
 
+    def test_memory_fits_the_export_and_keeps_seed_and_recent_pointers(self):
+        constants = dict(mempos=0, age=np.zeros((7, 1, 64)), rope=np.zeros((1024, 256)))
+        memory = Memory(constants)
+        spatial = np.zeros((1024, 64), dtype=np.float32)
+
+        def record(index):
+            return spatial, np.full(256, index, dtype=np.float32)
+
+        memory.seed = record(0)
+        self.assertEqual(memory.history(1).shape, (1, 1028, 384))
+        for index in range(1, 40):
+            memory.visible[index] = record(index)
+        for index in (1, 7, 13):
+            memory.anchors[index] = memory.visible[index]
+        packed = memory.history(40)
+        # Seven spatial records, the seed, three anchors and 15 recent pointers.
+        self.assertEqual(packed.shape, (1, 7 * 1024 + 19 * 4, 384))
+        self.assertLessEqual(packed.shape[1], 7264)
+        rows = packed[0, 7 * 1024:]
+        self.assertTrue(np.array_equal(rows[::4, 0], [0, 1, 7, 13, *range(39, 24, -1)]))
+        self.assertTrue(np.array_equal(rows[:, :64], rows[:, 64:128]))
+        self.assertTrue((rows[:, 128:256] == 1).all())
+        self.assertFalse(rows[:, 256:].any())
+
+    def test_spatial_memory_rounds_ties_to_even_without_modifying_inputs(self):
+        # IEEE bfloat16 has seven explicit fractional bits.
+        samples = np.array([1, 1 + 1/256, 1 + 3/256, -1 - 3/256], dtype=np.float32)
+        features = np.tile(samples, (64, 1))
+        rounded = spatial_memory(features)
+        self.assertTrue(np.array_equal(rounded[:, 0], [1, 1, 1 + 1/64, -1 - 1/64]))
+        self.assertTrue(np.array_equal(features[0], samples))
+
     def test_dam_only_counts_largest_disconnected_region(self):
         chosen = np.zeros((32, 48), dtype=bool)
         chosen[10:20, 10:20] = True
@@ -214,5 +180,4 @@ class InferenceTests(unittest.TestCase):
 
 
 if __name__ == '__main__':
-    torch.set_num_threads(1)
     unittest.main()

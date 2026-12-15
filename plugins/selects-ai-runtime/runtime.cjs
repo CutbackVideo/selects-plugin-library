@@ -69,9 +69,10 @@ async function main() {
       document = await follow(
         request.input, config.tools.ffmpeg, controller.signal,
         completed => emitProgress({ step: request.task, completed, total: request.input.follow.frameCount }),
-        profile => passes.push(profile), tracker,
+        profile => passes.push(profile), tracker, emitProgress,
       );
       if (passes.length) diagnostics.efficientTAM = passes;
+      if (tracker.fallback) diagnostics.regionTracker.fallback = tracker.fallback;
     } else if (analyzing) {
       document = await require('./tasks/faces-analyze.cjs').analyze(request, config, outputDir, controller.signal, emitProgress);
     } else {

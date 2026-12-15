@@ -125,6 +125,9 @@
         },
         "follow": {
           "type": "object",
+          "properties": {
+            "trackingMode": { "enum": ["accurate", "fast"] }
+          },
           "required": [
             "fps",
             "frameCount",

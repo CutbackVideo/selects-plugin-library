@@ -1,0 +1,121 @@
+{
+  "darwin-arm64": {
+    "base": {
+      "files": {
+        "python": {
+          "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.12.16%2B20261201-aarch64-apple-darwin-install_only_stripped.tar.gz",
+          "sha256": "36a3944fac60849b70a557f7b3ae6bbe71ffd8776a903b836e9517067de83f65",
+          "size": 25272624
+        },
+        "numpy": {
+          "url": "https://files.pythonhosted.org/packages/3c/65/4baa99f1c53b30adf0acd9a5519078871ddde8d2339dc5a7fde80d9d87da/numpy-2.2.6-cp312-cp312-macosx_14_0_arm64.whl",
+          "size": 5084103,
+          "sha256": "894b3a42502226a1cac872f840030665f33326fc3dac8e57c607905773cdcde3"
+        },
+        "pillow": {
+          "url": "https://files.pythonhosted.org/packages/2c/32/7e2ac19b5713657384cec55f89065fb306b06af008cfd87e572035b27119/pillow-11.3.0-cp312-cp312-macosx_11_0_arm64.whl",
+          "size": 4686296,
+          "sha256": "921bd305b10e82b4d1f5e802b6850677f965d8394203d182f078873851dada69"
+        },
+        "native": {
+          "url": "https://github.com/CutbackVideo/selects-plugin-library/releases/download/object-tracker-ti512-v1/native.tgz",
+          "size": 3087216,
+          "sha256": "43b58ae39a16f840be6531d76341c03bfd3b678c4738e027214c6ad697f76ed1"
+        }
+      },
+      "sha256": "269341efa8cfdc0eb6c34f771821a7fe830239ae6a91d1fac9a3e341bdbba036"
+    },
+    "legacy": {
+      "files": {
+        "python": {
+          "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/cpython-3.12.16%2B20261201-aarch64-apple-darwin-install_only_stripped.tar.gz",
+          "sha256": "36a3944fac60849b70a557f7b3ae6bbe71ffd8776a903b836e9517067de83f65",
+          "size": 25272624
+        },
+        "numpy": {
+          "url": "https://files.pythonhosted.org/packages/66/ee/560deadcdde6c2f90200450d5938f63a34b37e27ebff162810f716f6a230/numpy-2.2.6-cp312-cp312-macosx_11_0_arm64.whl",
+          "size": 14119362,
+          "sha256": "de749064336d37e340f640b05f24e9e3dd678c57318c7289d222a8a2f543e90c"
+        },
+        "pillow": {
+          "url": "https://files.pythonhosted.org/packages/2c/32/7e2ac19b5713657384cec55f89065fb306b06af008cfd87e572035b27119/pillow-11.3.0-cp312-cp312-macosx_11_0_arm64.whl",
+          "size": 4686296,
+          "sha256": "921bd305b10e82b4d1f5e802b6850677f965d8394203d182f078873851dada69"
+        },
+        "native": {
+          "url": "https://github.com/CutbackVideo/selects-plugin-library/releases/download/object-tracker-ti512-v1/native.tgz",
+          "size": 3087216,
+          "sha256": "43b58ae39a16f840be6531d76341c03bfd3b678c4738e027214c6ad697f76ed1"
+        }
+      },
+      "sha256": "79618bed0692ca7398d6966fa669093d1e8bcfb6bc54715fdeeb82b42157d00d"
+    },
+    "coreml": {
+      "files": {
+        "models": {
+          "url": "https://github.com/CutbackVideo/selects-plugin-library/releases/download/object-tracker-ti512-v1/coreml.tgz",
+          "size": 34017864,
+          "sha256": "6b4b01d4078d11b03a5f30b8c668955d922bd6c134db92e2c348836dfbd265fc"
+        }
+      },
+      "sha256": "0176abf853e2f1a70045c9271be0d099b4b7d75401761525ce9097c6299353d4"
+    },
+    "onnx": {
+      "files": {
+        "models": {
+          "url": "https://github.com/CutbackVideo/selects-plugin-library/releases/download/object-tracker-ti512-v1/onnx.tgz",
+          "size": 67870011,
+          "sha256": "7b057fefb08f6d2a27a5fdd96bfeb4c4d0fac199651eec183985e3985b0acde9"
+        },
+        "onnxruntime": {
+          "url": "https://files.pythonhosted.org/packages/1b/9e/f748cd64161213adeef83d0cb16cb8ace1e62fa501033acdd9f9341fff57/onnxruntime-1.23.2-cp312-cp312-macosx_13_0_arm64.whl",
+          "size": 17195929,
+          "sha256": "b8f029a6b98d3cf5be564d52802bb50a8489ab73409fa9db0bf583eabb7c2321"
+        }
+      },
+      "sha256": "77647587db231b85e9966b8b58b2cb7e56e0ed2ede3c350af77a7ccb7eb61df2"
+    }
+  },
+  "win32-x64": {
+    "base": {
+      "files": {
+        "python": {
+          "url": "https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip",
+          "sha256": "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3",
+          "size": 11133606
+        },
+        "numpy": {
+          "url": "https://files.pythonhosted.org/packages/16/2e/86f24451c2d530c88daf997cb8d6ac622c1d40d19f5a031ed68a4b73a374/numpy-1.26.4-cp312-cp312-win_amd64.whl",
+          "size": 15517754,
+          "sha256": "08beddf13648eb95f8d867350f6a018a4be2e5ad54c8d8caed89ebca558b2818"
+        },
+        "pillow": {
+          "url": "https://files.pythonhosted.org/packages/8c/ce/e7dfc873bdd9828f3b6e5c2bbb74e47a98ec23cc5c74fc4e54462f0d9204/pillow-11.3.0-cp312-cp312-win_amd64.whl",
+          "size": 6986324,
+          "sha256": "a6444696fce635783440b7f7a9fc24b3ad10a9ea3f0ab66c5905be1c19ccf17d"
+        },
+        "opencv": {
+          "url": "https://files.pythonhosted.org/packages/86/8a/69176a64335aed183529207ba8bc3d329c2999d852b4f3818027203f50e6/opencv_python_headless-4.11.0.86-cp37-abi3-win_amd64.whl",
+          "size": 39402386,
+          "sha256": "6c304df9caa7a6a5710b91709dd4786bf20a74d57672b3c31f7033cc638174ca"
+        },
+        "onnxruntime": {
+          "url": "https://files.pythonhosted.org/packages/3d/b2/5a295f923dda180843e3b1191e224a95fd4785434ad010ab7d1b06c997be/onnxruntime_directml-1.21.0-cp312-cp312-win_amd64.whl",
+          "size": 24032644,
+          "sha256": "f12754449836885bec920a040563e95aea989efbddd6df0cbf1cf56c7066de14"
+        }
+      },
+      "sha256": "2b924b0507927c7e31877663961bc87de092c745aadb23b7b4de2f0760b75ab1"
+    },
+    "onnx": {
+      "files": {
+        "models": {
+          "url": "https://github.com/CutbackVideo/selects-plugin-library/releases/download/object-tracker-ti512-v1/onnx.tgz",
+          "size": 67870011,
+          "sha256": "7b057fefb08f6d2a27a5fdd96bfeb4c4d0fac199651eec183985e3985b0acde9"
+        }
+      },
+      "sha256": "cc9a6f57a31e6f430ce1f2a6ba8be12a43fd906dc3f22692c071bcdab4b4a5ae"
+    }
+  }
+}

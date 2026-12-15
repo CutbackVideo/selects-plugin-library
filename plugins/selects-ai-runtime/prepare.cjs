@@ -45,25 +45,20 @@ async function prepareNanoTrack() {
 
 async function main() {
   const task = argument('--task'), model = MODELS[task === 'faces.analyze' ? 'faces.detect' : task];
+  if (task === 'regions.precise') {
+    const { preparePrecise } = require('./lib/efficient-install.cjs');
+    const cache = path.resolve(argument('--cache'));
+    await preparePrecise(cache, { signal: controller.signal, emit });
+    await writeJson(path.resolve(argument('--output')), {});
+    return;
+  }
   if (task === 'regions.track' || task === 'regions.follow') {
     const tools = { ffmpeg: await resolveRuntimeTool(argument('--ffmpeg')) };
-    const config = { tools };
-    if (task === 'regions.follow' && process.platform === 'darwin' && process.arch === 'arm64') {
-      const root = path.resolve(argument('--cache'), 'efficient-v2');
-      const installed = await fs.lstat(root).catch(err => {
-        if (err.code !== 'ENOENT') throw err;
-      });
-      if (installed) {
-        if (!installed.isDirectory() || installed.uid !== process.getuid() || (installed.mode & 0o022))
-          throw Error('Invalid EfficientTAM installation');
-        const executable = path.join(root, 'python/bin/python3.12');
-        if (await digestFile(executable) !== '6520e7641f42d4a2922f3e3663f75a2049b38c5dc5d740a3e66ecbb2ebef13e7')
-          throw Error('Invalid EfficientTAM interpreter');
-        config.efficientPython = executable;
-      }
-    }
-    if (!config.efficientPython) await prepareNanoTrack();
-    await writeJson(path.resolve(argument('--output')), config);
+    await prepareNanoTrack();
+    // Preparation does not receive the request body. Decide the mode in the
+    // actual job so face correction and fast mode never require a model download.
+    const trackerCache = path.resolve(argument('--cache'));
+    await writeJson(path.resolve(argument('--output')), { tools, trackerCache });
     return;
   }
   if (!model) throw new Error('Unsupported runtime task');

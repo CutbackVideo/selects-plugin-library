@@ -1,13 +1,8 @@
 "use strict";
-const fs = require("node:fs/promises");
-const { spawn } = require("node:child_process");
-const { createHash } = require("node:crypto");
-const { once } = require("node:events");
-const net = require("node:net");
 const path = require("node:path");
 const { createInterface } = require("node:readline");
-const { setTimeout: delay } = require("node:timers/promises");
-
+const { startTool } = require("./process.cjs");
+const { preparePrecise } = require("./efficient-install.cjs");
 const { boxAt } = require("./track-box.cjs");
 const { stabilizeManualMask } = require("./follow-region.cjs");
 
@@ -25,56 +20,43 @@ function interval(rect, offsets, absent, last, frame, final) {
   return motion.bounds.slice((last - first) * 4, final ? undefined : -4);
 }
 
-const directory = path.resolve(__dirname, "../efficient");
+class ProviderFailure extends Error {}
 
-async function connect(signal, python, ffmpeg) {
-  const { ino, mtimeMs } = await fs.stat(path.join(directory, "worker.py"));
-  const key = createHash("sha256")
-    .update(JSON.stringify([directory, python, ffmpeg, ino, mtimeMs]))
-    .digest("hex")
-    .slice(0, 20);
-  const base = "/tmp/selects-dam-" + process.getuid() + "-" + key;
-  await fs.mkdir(base, { mode: 0o700 }).catch((err) => {
-    if (err.code !== "EEXIST") throw err;
-  });
-  const info = await fs.lstat(base);
-  if (!info.isDirectory() || info.uid !== process.getuid() || info.mode & 0o077)
-    throw Error("Invalid tracking worker directory");
-  const address = path.join(base, "inference");
-  let worker, failure;
-  for (let i = 0; i < 100; i++) {
+async function efficientTrack(
+  input,
+  signal,
+  progress,
+  report,
+  tracker,
+  ffmpeg,
+  emit,
+) {
+  const options = { signal, emit };
+  tracker.runtime ??= await preparePrecise(tracker.cache, options);
+  let high = 0;
+  const update = (frame) => {
+    if (frame <= high) return;
+    high = frame;
+    progress(frame);
+  };
+  const run = () =>
+    trackPass(input, signal, update, report, tracker.runtime, ffmpeg);
+  try {
+    return await run();
+  } catch (error) {
     signal.throwIfAborted();
-    if (failure) throw failure;
-    const socket = net.createConnection({ path: address, signal });
-    try {
-      await once(socket, "connect");
-      return socket;
-    } catch (error) {
-      socket.destroy();
-      if (!["ENOENT", "ECONNREFUSED"].includes(error.code)) throw error;
-    }
-    if (!worker) {
-      worker = spawn(
-        python,
-        ["-IB", path.join(directory, "worker.py"), address, ffmpeg],
-        {
-          stdio: "ignore",
-          detached: true,
-          env: {
-            ...process.env,
-            PYTORCH_ENABLE_MPS_FALLBACK: "1",
-            HF_HUB_OFFLINE: "1",
-          },
-        },
-      );
-      worker.on("error", (err) => {
-        failure = err;
-      });
-      worker.unref();
-    }
-    await delay(50, undefined, { signal });
+    if (
+      !(error instanceof ProviderFailure) ||
+      tracker.runtime.provider === "cpu"
+    )
+      throw error;
+    // Drop the incomplete pass, including its visibility edits and model state.
+    // Never downgrade an accurate request to NanoTrack.
+    tracker.fallback = tracker.runtime.provider + "-to-cpu";
+    emit?.({ step: "retry-tracker-cpu" });
+    tracker.runtime = await preparePrecise(tracker.cache, options, "cpu");
+    return run();
   }
-  throw Error("Could not start the EfficientTAM worker");
 }
 
 // Preserve the seed and leave gaps unfilled. For small objects that have
@@ -97,14 +79,17 @@ function bounds(box, region) {
 }
 
 function validBox(box) {
-  return box === null || (
-    Array.isArray(box) && box.length === 4 &&
-    box.every((n) => Number.isFinite(n) && n >= 0 && n <= 1) &&
-    box[2] > box[0] && box[3] > box[1]
+  return (
+    box === null ||
+    (Array.isArray(box) &&
+      box.length === 4 &&
+      box.every((n) => Number.isFinite(n) && n >= 0 && n <= 1) &&
+      box[2] > box[0] &&
+      box[3] > box[1])
   );
 }
 
-async function efficientTrack(input, signal, progress, report, python, ffmpeg) {
+async function trackPass(input, signal, progress, report, runtime, ffmpeg) {
   const { region, frameCount } = input;
   const { x, y, width, height } = region;
   const rect = [x, y, x + width, y + height];
@@ -119,21 +104,47 @@ async function efficientTrack(input, signal, progress, report, python, ffmpeg) {
       dy = t - y;
     offsets.set([dx, dy, r - rect[2] - dx, b - rect[3] - dy], frame * 4);
   }
-  const socket = await connect(signal, python, ffmpeg);
-  socket.setTimeout(90_000, () =>
-    socket.destroy(Error("Tracking worker timed out")),
+  const { executable, home, model, provider } = runtime;
+  const { child, completed } = startTool(
+    executable,
+    [
+      "-IBS",
+      "-X",
+      "utf8",
+      path.resolve(__dirname, "../efficient/worker.py"),
+      home,
+      model,
+      provider,
+      ffmpeg,
+    ],
+    { signal, stdin: true },
   );
-  const lines = createInterface({ input: socket });
+  // The worker can exit before a confirmation is sent. Its close status
+  // and final frame count determine whether the pass may be committed.
+  child.stdin.on("error", () => {});
+  const lines = createInterface({ input: child.stdout });
+  // On first use Core ML can spend several minutes compiling the encoder.
+  // Once the model is ready, enforce the normal idle deadline.
+  const stop = () => child.kill("SIGKILL");
+  let timer = setTimeout(stop, provider === "coreml" ? 300_000 : 90_000);
   try {
     signal.throwIfAborted();
-    socket.write(JSON.stringify({ ...input, rect }) + "\n");
+    child.stdin.write(JSON.stringify({ ...input, rect }) + "\n");
     let last = -1,
       previous,
       count = 0,
       profile;
     for await (const line of lines) {
       signal.throwIfAborted();
+      timer.refresh();
       const message = JSON.parse(line);
+      if (message.ready) {
+        clearTimeout(timer);
+        timer = setTimeout(stop, 90_000);
+        continue;
+      }
+      if (message.providerError)
+        throw new ProviderFailure(message.providerError);
       if (message.error) throw Error(message.error);
       if (message.profile) {
         profile = message.profile;
@@ -143,8 +154,12 @@ async function efficientTrack(input, signal, progress, report, python, ffmpeg) {
         if (!input.confirm || !Array.isArray(message.edits))
           throw Error("Unexpected visibility corrections");
         for (const [frame, box] of message.edits) {
-          if (!Number.isInteger(frame) || frame < Math.max(1, edits.length) ||
-              frame > last || !validBox(box))
+          if (
+            !Number.isInteger(frame) ||
+            frame < Math.max(1, edits.length) ||
+            frame > last ||
+            !validBox(box)
+          )
             throw Error("Invalid visibility correction");
           edits[frame] = box;
           corrections++;
@@ -172,15 +187,29 @@ async function efficientTrack(input, signal, progress, report, python, ffmpeg) {
       }
       append(frame, frame ? current : rect);
       if (message.confirm) {
-        if (!input.confirm || last < 0) throw Error("Unexpected visibility request");
-        const boxes = interval(rect, offsets, absent, last, frame, frame === frameCount - 1);
-        socket.write(JSON.stringify(boxes) + "\n");
+        if (!input.confirm || last < 0)
+          throw Error("Unexpected visibility request");
+        const boxes = interval(
+          rect,
+          offsets,
+          absent,
+          last,
+          frame,
+          frame === frameCount - 1,
+        );
+        child.stdin.write(JSON.stringify(boxes) + "\n");
       }
       previous = current;
       last = frame;
       if (++count % 12 === 1 || frame === frameCount - 1) progress(frame + 1);
     }
     signal.throwIfAborted();
+    try {
+      await completed;
+    } catch (error) {
+      signal.throwIfAborted();
+      throw new ProviderFailure(error.message);
+    }
     if (!profile || last !== frameCount - 1 || profile.samples !== count)
       throw Error("Incomplete EfficientTAM pass");
     if (input.confirm && profile.identity?.corrections !== corrections)
@@ -188,8 +217,10 @@ async function efficientTrack(input, signal, progress, report, python, ffmpeg) {
     report(profile);
     return { offsets, absent, lost: [], uncertain: [], edits };
   } finally {
+    clearTimeout(timer);
     lines.close();
-    socket.destroy();
+    if (child.exitCode === null) child.kill("SIGKILL");
+    await completed.catch(() => {});
   }
 }
 module.exports = { efficientTrack };

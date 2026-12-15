@@ -1,12 +1,12 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 import subprocess
+import sys
 from time import monotonic
 
 import cv2
 import numpy as np
 from PIL import Image
-import torch
 
 
 class ClipReader:
@@ -21,8 +21,8 @@ class ClipReader:
         self.peak_cached = 0
         self.retained = None
         self.peak_retained = 0
-        self.mean = torch.tensor((.485, .456, .406))[:, None, None]
-        self.std = torch.tensor((.229, .224, .225))[:, None, None]
+        self.mean = np.array((.485, .456, .406)).astype(np.float32)[:, None, None]
+        self.std = np.array((.229, .224, .225)).astype(np.float32)[:, None, None]
 
     def close(self):
         if self.process is None:
@@ -49,7 +49,8 @@ class ClipReader:
             '-vf', f'scale={w}:{h}:in_color_matrix=bt601', '-pix_fmt', 'bgr24',
             # Limit queued full-size BGR packets while inference reads from the pipe.
             '-threads:v', '1', '-thread_queue_size', '1', '-f', 'rawvideo', 'pipe:1',
-        ], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        ], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+           creationflags=subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0)
         self.position = index
 
     def read(self, index):
@@ -87,25 +88,9 @@ class FrameView:
         self.pending = None
         self.previous_pixels = None
         self.previous_input = None
-        self.delivered = None
-        self.repeats = 0
-
-    def reuse_identical(self, index):
-        # Only inspect the one prefetched tensor. Identity implies a byte-for-byte
-        # comparison succeeded on the decoder thread before normalization.
-        if self.pending is None or self.pending[0] != index:
-            return False
-        if self.pending[1].result() is not self.delivered:
-            return False
-        self[index]  # advance prefetch even though the encoder can be skipped
-        self.repeats += 1
-        return True
 
     def __len__(self):
         return len(self.indices)
-
-    def select(self, positions):
-        return FrameView(self.reader, self.image_size, tuple(self.indices[i] for i in positions))
 
     def __getitem__(self, index):
         if not 0 <= index < len(self):
@@ -123,13 +108,11 @@ class FrameView:
         next_index = self.next_sample(index)
         if next_index is not None:
             self.pending = index + 1, self.reader.executor.submit(self._prepare, next_index)
-        self.delivered = prepared
         return prepared
 
     def next_sample(self, index):
         return index + 1 if index + 1 < len(self) else None
 
-    @torch.inference_mode()
     def _prepare(self, index):
         if index not in self.cache:
             self.cache.clear()
@@ -143,7 +126,7 @@ class FrameView:
         if self.previous_pixels is not None and np.array_equal(pixels, self.previous_pixels):
             return self.previous_input
         self.previous_pixels = pixels
-        data = torch.from_numpy(pixels).permute(2, 0, 1).float().mul_(1 / 255)
+        data = pixels.transpose(2, 0, 1).astype(np.float32) * np.float32(1/255)
         self.previous_input = (data - self.reader.mean) / self.reader.std
         return self.previous_input
 
