@@ -35,7 +35,7 @@ def contents(kind, source):
                 b"https://github.com/opencv/opencv/tree/4.12.0\n"
             ),
         )
-        for f in ("OpenCV-LICENSE.txt", "zlib-LICENSE.txt", "Carotene-NOTICES.txt"):
+        for f in ("OpenCV-LICENSE.txt", "zlib-LICENSE.txt", "OpenCV-NOTICES.txt"):
             yield "notices/" + f, (source / f).read_bytes()
         for f in ("CoreTracking.dylib", "cv2.cpython-312-darwin.so"):
             yield "modules/" + f, (source / f).read_bytes()

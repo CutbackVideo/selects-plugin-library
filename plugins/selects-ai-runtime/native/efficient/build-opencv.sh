@@ -37,9 +37,33 @@ cp "$build"/lib/*/cv2*.so .
 cp "$src/LICENSE" OpenCV-LICENSE.txt
 cp "$src/3rdparty/zlib/LICENSE" zlib-LICENSE.txt
 "$python/bin/python3.12" -IB - "$src" <<'PY'
+"""Collect license blocks from the pinned OpenCV source, including nested credits."""
 from pathlib import Path
+import re
 import sys
-texts = [p.read_text() for p in (Path(sys.argv[1]) / 'hal/carotene').rglob('*.cpp')]
-notices = {text.split('*/', 1)[0] + '*/' for text in texts if text.startswith('/*')}
-Path('Carotene-NOTICES.txt').write_text('\n'.join(sorted(notices)))
+
+src = Path(sys.argv[1])
+sections = [(src / name).read_text() for name in ("COPYRIGHT", "doc/LICENSE_CHANGE_NOTICE.txt")]
+roots = (
+    "modules/core/include",
+    "modules/core/src",
+    "modules/imgproc/include",
+    "modules/imgproc/src",
+    "modules/python/src2",
+    "modules/python/bindings",
+    "hal/carotene",
+)
+# Additional terms can occur far below the file header, e.g. BSD qsort in datastructs.cpp.
+comments = re.compile(r"/\*.*?\*/|//[^\n]*(?:\n[ \t]*//[^\n]*)*", re.S)
+terms = re.compile(r"copyright|redistribution and use|permission (?:is |to )|provided 'as-is'", re.I)
+blocks = set()
+for root in roots:
+    for file in (src / root).rglob("*"):
+        if file.suffix not in (".cpp", ".hpp", ".h", ".c", ".mm", ".inl"):
+            continue
+        for block in comments.findall(file.read_text()):
+            if terms.search(block):
+                blocks.add(block.strip())
+sections.extend(sorted(blocks))
+Path("OpenCV-NOTICES.txt").write_text("\n\n".join(sections) + "\n")
 PY

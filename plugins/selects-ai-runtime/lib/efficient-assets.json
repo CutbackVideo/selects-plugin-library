@@ -19,11 +19,11 @@
         },
         "native": {
           "url": "https://github.com/CutbackVideo/selects-plugin-library/releases/download/object-tracker-ti512-v1/native.tgz",
-          "size": 3094057,
-          "sha256": "e52e1e7d54683de16deacb1ffb77f1d03774137548a7a2330ebbbd158bdc7677"
+          "size": 3102631,
+          "sha256": "d147ad2ba0bf1290ba5caae8b05d26a0cafad24877ae9b74bfdee4c2417c13eb"
         }
       },
-      "sha256": "1f4bfeb8c5d622bc46af5c5190e44cf5b4e01660037b6814a732d6307957cfea"
+      "sha256": "2c15aa55595c0c17683120cb7e4262591562c295b336052a96e4ab0dcb8a44a3"
     },
     "coreml": {
       "files": {
@@ -71,11 +71,11 @@
         },
         "native": {
           "url": "https://github.com/CutbackVideo/selects-plugin-library/releases/download/object-tracker-ti512-v1/native.tgz",
-          "size": 3094057,
-          "sha256": "e52e1e7d54683de16deacb1ffb77f1d03774137548a7a2330ebbbd158bdc7677"
+          "size": 3102631,
+          "sha256": "d147ad2ba0bf1290ba5caae8b05d26a0cafad24877ae9b74bfdee4c2417c13eb"
         }
       },
-      "sha256": "1782a0a15ba24ef268cb31ac88be409fde3ae29bc19c020d9b10b941f2702da5"
+      "sha256": "102dd0118c6bd008681aeb2b4136a80e5803855a9d183d12371b2c8a84b4a511"
     },
     "onnx": {
       "files": {

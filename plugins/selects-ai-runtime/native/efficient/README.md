@@ -27,7 +27,7 @@ codesign --verify cv2.cpython-312-darwin.so
 python "$TOOLS/package.py" native "$PWD" "$WORK/native.tgz"
 ```
 
-Verify signatures and the current distribution policy before publishing. Ad hoc signatures used in local tests establish integrity only. Review new binary dependencies, including OpenCV third-party notices, whenever the configuration changes.
+Verify signatures and the current distribution policy before publishing. Ad hoc signatures used in local tests establish integrity only. Review new binary dependencies, including the license blocks extracted into `OpenCV-NOTICES.txt`, whenever the configuration changes. Check the embedded third-party terms in the selected OpenCV modules as well as the top-level licenses.
 
 ## Pin a new version
 
