@@ -31,3 +31,20 @@ test("a legitimate selection on the image boundary remains trackable", () => {
   const locate = regionAppearanceGuard(frame([corner]), corner);
   assert.equal(locate(frame([corner]), corner), corner);
 });
+test("accepts a neighboring proposal on a densely striped target", () => {
+  const w = 192, h = 108;
+  const proposal = [40 / w, 33 / h, 110 / w, 75 / h];
+  function stripedFrame(left) {
+    const gray = new Uint8Array(w * h).fill(96);
+    for (let y = 0; y < 42; y++) {
+      for (let x = 0; x < 70; x++) {
+        const light = x < 35 ? 10 : 46;
+        const shade = y < 21 ? 4 : 35;
+        gray[(33 + y) * w + left + x] = 35 + light + shade + (x % 2) * 145;
+      }
+    }
+    return { w, h, gray };
+  }
+  const locate = regionAppearanceGuard(stripedFrame(40), proposal);
+  assert.equal(locate(stripedFrame(41), proposal), proposal);
+});

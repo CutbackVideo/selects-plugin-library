@@ -1,6 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { existsSync } = require('node:fs');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { createRequire } = require('node:module');
@@ -17,6 +18,9 @@ test('real Panel consumer lifecycle', { skip: !modulesRoot && 'Set AI_PANEL_TEST
   const source = await fs.readFile(path.join(__dirname, '..', 'panel.tsx'), 'utf8');
   const esbuild = dependency('esbuild');
   const appRoot = path.dirname(path.resolve(modulesRoot));
+  const sharedRoot = path.join(appRoot, 'src/shared');
+  const sharedChecker = path.join(sharedRoot, 'script-runtime/typecheck.ts');
+  const shared = existsSync(sharedChecker);
   // Video-only AiService/prepareMatte contract extracted from Selects host base
   // 5e562956cf. Panels and the installed SDK update independently.
   const videoOnlyAiService = `interface LegacyPreparedVideoMatte {
@@ -34,10 +38,14 @@ test('real Panel consumer lifecycle', { skip: !modulesRoot && 'Set AI_PANEL_TEST
   async function loadTypechecker(videoOnly = false) {
     const module = { exports: {} };
     const built = await esbuild.build({
-      entryPoints: [path.join(appRoot, 'electron/mcp/script-runtime/typecheck.ts')],
+      entryPoints: [shared ? sharedChecker : path.join(appRoot, 'electron/mcp/script-runtime/typecheck.ts')],
       bundle: true, write: false, platform: 'node', format: 'cjs', external: ['typescript'],
       plugins: [{ name: 'sdk-raw-declarations', setup(build) {
-        build.onResolve({ filter: /\?raw$/ }, args => ({ path: path.resolve(args.resolveDir, args.path.slice(0, -4)), namespace: 'sdk-raw' }));
+        build.onResolve({ filter: /\?raw$/ }, args => {
+          const file = args.path.slice(0, -4);
+          const source = file.startsWith('@shared/') ? path.join(sharedRoot, file.slice(8)) : path.resolve(args.resolveDir, file);
+          return { path: source, namespace: 'sdk-raw' };
+        });
         build.onLoad({ filter: /.*/, namespace: 'sdk-raw' }, async args => {
           let contents = await fs.readFile(args.path, 'utf8');
           if(videoOnly && path.basename(args.path)==='ai.d.ts') contents = contents.slice(0,contents.indexOf('interface AiService {'))+videoOnlyAiService;
@@ -970,8 +978,17 @@ test('real Panel consumer lifecycle', { skip: !modulesRoot && 'Set AI_PANEL_TEST
       assert.ok(scriptChecks.some(row => row.script.includes('.cancel()')));
       assert.ok(scriptChecks.some(row => row.script.includes('job.result()')));
       for (const { script, checked } of scriptChecks) assert.deepEqual(checked, { ok: true }, `${JSON.stringify(checked)}\n${script}`);
-      const effectScript=scriptChecks.find(row=>row.script.includes('addVideoEffect')).script;
-      assert.equal(typecheckQueryScript(effectScript,{generatedMediaAuthoring:false}).ok,false, 'The existing effect authoring access policy remains enforced');
+      const effectScript = scriptChecks.find(row => row.script.includes('addVideoEffect')).script;
+      if (shared) {
+        // The shared SDK always declares effect authoring. Check the actual
+        // application script and ensure the checker still rejects a bad payload.
+        assert.deepEqual(typecheckQueryScript(effectScript), { ok: true });
+        const invalidEffect = effectScript.replace('addVideoEffect({', 'addVideoEffect({unexpected:true,');
+        assert.equal(typecheckQueryScript(invalidEffect).ok, false, 'Unexpected effect fields must be rejected');
+      } else {
+        assert.equal(typecheckQueryScript(effectScript, { generatedMediaAuthoring: false }).ok, false,
+          'The existing effect authoring access policy remains enforced');
+      }
     });
     await t.test('executes the typed literal projection for both face and matte output contracts', async () => {
       const { script } = scriptChecks.find(row => row.script.includes('job.result()'));

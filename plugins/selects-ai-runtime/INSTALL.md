@@ -1,6 +1,6 @@
 # Developer setup
 
-This package ships source only. Its `plugin.json` registers `runtime.json` with the Selects AI runtime host. The host snapshots the listed source files, runs `prepare.cjs` with the app's embedded Node, and provides the app's FFmpeg/FFprobe paths. Preparation downloads pinned ONNX Runtime packages and only the requested task's original model into a host-owned cache. It never runs npm lifecycle scripts or installs global Node/Python.
+The host installs this package from a pinned source revision. Its `plugin.json` registers `runtime.json` with the Selects AI runtime host. The host snapshots the listed source files, runs `prepare.cjs` with the app's embedded Node, and provides the app's FFmpeg/FFprobe paths. Preparation downloads pinned ONNX Runtime packages and the requested task’s model and dependencies into a host-owned cache. It never runs npm lifecycle scripts or installs global Node/Python.
 
 The first job reports download and verification progress. Later jobs verify and reuse the cache. Archives and models are size-bounded and hash-checked before publication; native files are selected for macOS arm64 or Windows x64. Mac matte preparation also provisions official Node 24.18.0, ORT Web 1.30.0 and Dawn 0.6.2 into the plugin cache. This adds about 171 MB of selected runtime files, or 308 MB including retained download archives. Preparation currently receives the task rather than its provider, so an explicit CPU matte request also prepares this optional GPU cache; CPU execution skips GPU probing. It installs neither system Node nor npm. Electron's mapped-buffer behavior is incompatible with this Dawn binding, so the embedded worker launches the hash-verified standalone Node in the same managed process group. Optional GPU preparation failure preserves the CPU configuration and records the reason; cancellation still aborts preparation. Windows native loading also requires the Microsoft Visual C++ 2019-or-newer x64 runtime. A missing dependency is reported by the load check; this package does not install system DLLs or alter GPU settings. macOS Intel is not supported by the pinned archive.
 
@@ -155,3 +155,48 @@ The input must be a video with its own synchronized audio; static images and
 sampling overrides are rejected. Preparation verifies the bundled Light-ASD
 model and provisions its auxiliary YuNet model. No Python installation is needed.
 Windows execution of this new task remains unverified.
+
+## Desktop Object Tracker
+
+The desktop app prepares `faces.detect` and then `regions.precise` when the tracker opens. The latter is a preparation key only. It needs no media. The first accurate `regions.follow` also checks the installation, so callers without a panel can start a job directly.
+
+| Request | Tracker |
+| --- | --- |
+| `input.follow.trackingMode = "accurate"` | EfficientTAM Ti-512 with a bounded DAM memory and adaptive sampling up to 12 Hz |
+| `trackingMode = "fast"` or omitted | Bundled NanoTrack V2, including existing face corrections |
+| Web | Existing CSRT implementation |
+
+Both desktop modes use one runtime revision. `regions.track` and face analysis keep their existing implementations. Each accurate pass runs in an isolated subprocess and uses the host FFmpeg for decoding. The interpreter, selected libraries and converted model live under `dependencies/selects-ai-runtime/efficient` in the runtime cache. No global Python or pip setup is required. The old research packs are unused. This installer leaves other cached versions and user files alone.
+
+| Supported desktop | First choice | If acceleration fails |
+| --- | --- | --- |
+| Apple silicon, macOS 15+ | Core ML, FP16 | Fetch the ONNX export once and retry on CPU |
+| Apple silicon, macOS 12–14 | ONNX Runtime CPU, FP32 | Report the error |
+| Windows x64 | ONNX Runtime DirectML, FP32, mask decoder on CPU | Retry the same ONNX files on CPU |
+
+The object worker uses the same ONNX graphs on each CPU path. On macOS
+12–13 it installs the universal ONNX Runtime 1.19.2 wheel and NumPy with
+OpenBLAS. The arm64 1.23.2 wheel declares macOS 13 in its file name but
+its inference library targets 13.4. Newer Macs use the smaller arm64 build
+only when CPU execution is needed. The Core ML adapter loads on macOS 15+
+only. These targets describe the manual tracking worker. They do not
+change the dependencies or OS requirements of face analysis.
+
+The installation checks pinned sizes and SHA-256 before unpacking and verifies the full file tree before use. It publishes only verified packs, with separate identities for the interpreter and model. The Windows interpreter uses the embeddable distribution. On macOS the local installer stores a fixed standard library ZIP without compression to keep the installed hash independent of the system zlib. Both platforms extract an allowlist of files from official wheels. Temporary install files are removed on completion or cancellation. See [third-party provenance](THIRD_PARTY.md) for sources and notices.
+
+The first accelerated pass checks the four model blocks on a known mask before reading user media. Inference errors or non-finite predictions discard the affected pass and restart from its seed on CPU. An installation or CPU failure is reported. Cancellation stops the worker without retry. A manual request for accuracy never silently switches to NanoTrack. `diagnostics.regionTracker` reports the selected engine, visibility check status and any provider retry. `diagnostics.efficientTAM[]` records the actual provider, load and inference times, sample count and worker peak RSS.
+
+Forward tracks at 24–30 fps with the seed at frame zero also check visibility against decoded image patches. A hidden frame uses four negative coordinates. The worker holds a bounded history, prepares one upcoming sample and retains at most eight decoded frames for reverse batches. The client splits very long tracks into overlapping parts, preserving one mode, and joins the results on the timeline.
+
+### Development and release checks
+
+Build instructions for maintainers are in `native/efficient/README.md` in the source repository. Conversion tools and training dependencies are separate from the runtime. Rebuild exports only from the pinned checkpoint. Review notices, test a fresh install and offline reuse on both platforms, then verify the published downloads against `lib/efficient-assets.json` before pinning the release in a shipping client.
+
+Run the host-independent tests from the plugin directory with Node 22 or newer. Run the Python tests with the verified interpreter and the installed base modules.
+
+```sh
+node --test tests/efficient-install.test.cjs tests/region-visibility.test.cjs
+for spec in tests/test_efficient_inference.py tests/test_visibility.py; do
+  "$PYTHON" -IBS -X utf8 -c 'import sys,runpy;sys.path.insert(0,sys.argv[1]);name=sys.argv[2];sys.argv=[name];runpy.run_path(name,run_name="__main__")' "$BASE/modules" "$spec"
+done
+```

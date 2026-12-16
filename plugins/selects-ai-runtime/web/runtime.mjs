@@ -5224,6 +5224,11 @@ function findBoxAppearance(ref, img) {
   // --- lib/track-box.cjs (embedded verbatim) ---
   "lib/track-box.cjs": function (module, exports, require) {
 exports.trackBox = trackBox;
+exports.boxAt = boxAt;
+function boxAt([x, y, right, bottom], offsets, j) {
+  const [dx, dy, dw, dh] = offsets.slice(j * 4, j * 4 + 4);
+  return [x + dx, y + dy, right + dx + dw, bottom + dy + dh];
+}
 async function trackBox(
   track,
   path,
@@ -5275,15 +5280,7 @@ async function trackBox(
         review.add(f);
         continue;
       }
-      const [dx, dy, dw, dh] = result.offsets.slice(j * 4, j * 4 + 4);
-      bounds.splice(
-        (f - first) * 4,
-        4,
-        x + dx,
-        y + dy,
-        right + dx + dw,
-        bottom + dy + dh,
-      );
+      bounds.splice((f - first) * 4, 4, ...boxAt(box.rect, result.offsets, j));
     }
   }
   return {
@@ -5364,30 +5361,33 @@ function grayImage(bytes, w, h, channels) {
     ),
   };
 }
-// Use symmetric samples so steady motion has no playback lag. Limit each
-// correction relative to the drawn mask, including at abrupt changes of direction.
-function stabilizeManualMask({ motion, rect, anchor }) {
-  const [left, top, right, bottom] = rect;
-  const width = right - left, height = bottom - top;
+// Smooth the center with symmetric samples so steady motion has no lag.
+// Keep the tracked width and height so the mask can follow changes in scale.
+function stabilizeManualMask({ motion, anchor }) {
   const raw = motion.bounds;
   const bounds = raw.slice();
-  function position(i, axis, size, smooth) {
+  function axisBounds(i, axis, smooth) {
+    const size = Math.min(1, raw[i + axis + 2] - raw[i + axis]);
     const center = (j) => (raw[j + axis] + raw[j + axis + 2]) / 2;
     const current = center(i);
-    const offset = smooth ? (center(i - 4) + center(i + 4) - 2 * current) / 4 : 0;
+    const offset = smooth
+      ? (center(i - 4) + center(i + 4) - 2 * current) / 4
+      : 0;
     const limit = size * 0.08;
-    return Math.max(0, Math.min(1 - size,
-      current - size / 2 + Math.max(-limit, Math.min(limit, offset))));
+    const start = Math.max(
+      0,
+      Math.min(1 - size, current - size / 2 + Math.max(-limit, Math.min(limit, offset))),
+    );
+    return [start, start + size];
   }
   for (let i = 0; i < raw.length; i += 4) {
     if (raw[i + 2] < 0 || motion.first + i / 4 === anchor) continue;
-    // Never use samples across a missing frame. The seed is a fixed endpoint
-    // for the independent forward and backward tracking runs.
+    // Never use neighboring samples across a missing frame.
     const smooth = i > 0 && i + 4 < raw.length &&
       raw[i - 2] >= 0 && raw[i + 6] >= 0;
-    const x = position(i, 0, width, smooth);
-    const y = position(i, 1, height, smooth);
-    bounds.splice(i, 4, x, y, x + width, y + height);
+    const [x0, x1] = axisBounds(i, 0, smooth);
+    const [y0, y1] = axisBounds(i, 1, smooth);
+    bounds.splice(i, 4, x0, y0, x1, y1);
   }
   motion.bounds = bounds;
 }
@@ -5461,7 +5461,47 @@ async function followRegion(input, { picture, track, signal }) {
   stabilizeManualMask(result);
   return { match: result, ...(captured && { reference: captured }) };
 }
-module.exports = { grayImage, followRegion };
+module.exports = { grayImage, followRegion, stabilizeManualMask };
+  },
+  // --- lib/region-follow-pages.cjs (embedded verbatim) ---
+  "lib/region-follow-pages.cjs": function (module, exports, require) {
+'use strict';
+
+const PAGE_FRAMES = 512;
+
+/** Write bounded, lossless pages after one continuous tracker pass. */
+async function writeRegionFollowPages(document, write, signal) {
+  if (!document.match) return document;
+  const { bounds, review, first } = document.match.motion;
+  const frames = bounds.length / 4;
+  const pages = [];
+  let reviewCursor = 0;
+  for (let from = 0; from < frames; from += PAGE_FRAMES) {
+    signal.throwIfAborted();
+    const to = Math.min(from + PAGE_FRAMES, frames);
+    const values = new Uint8Array((to - from) * 32);
+    const view = new DataView(values.buffer);
+    for (let i = from * 4; i < to * 4; i++)
+      view.setFloat64((i - from * 4) * 8, bounds[i], true);
+    const marks = [];
+    while (reviewCursor < review.length && review[reviewCursor] < first + to) {
+      const frame = review[reviewCursor++];
+      if (frame >= first + from) marks.push(frame);
+    }
+    const page = { coordinates: btoa(String.fromCharCode(...values)), review: marks };
+    const bytes = new TextEncoder().encode(JSON.stringify(page));
+    const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+    const digest = Array.from(hash, value => value.toString(16).padStart(2, '0')).join('');
+    await write(pages.length, bytes);
+    pages.push(digest);
+  }
+  return {
+    ...document,
+    match: { ...document.match, motion: { first, frames, pages } },
+  };
+}
+
+module.exports = { writeRegionFollowPages };
   },
   // --- lib/tracking-frame-size.cjs (embedded verbatim) ---
   "lib/tracking-frame-size.cjs": function (module, exports, require) {
@@ -6614,6 +6654,7 @@ const portraits = requireShared("lib/portrait-evidence.cjs");
 const facePages = requireShared("lib/face-analysis-pages.cjs");
 const portraitFiles = requireShared("lib/face-portrait-files.cjs");
 const followRegion = requireShared("lib/follow-region.cjs");
+const regionFollowPages = requireShared("lib/region-follow-pages.cjs");
 const regionTrack = requireShared("lib/web-region-track.cjs");
 // Web runtime contract v1 for selects-ai-runtime: faces.detect,
 // speakers.detect and person.matte in a browser.
@@ -6805,7 +6846,7 @@ export async function run(context) {
   if (request.task === 'faces.analyze') return runFaceAnalysis(context);
   if(request.task==='regions.follow'){
     const {input}=request, start=input.sourceRange.startSeconds;
-    const result=await followRegion.followRegion(input.follow,{
+    let result=await followRegion.followRegion(input.follow,{
       signal:context.signal,
       async picture(frame,width){
         for await(const canvas of context.source.canvasesAt([start+(frame+0.001)/input.follow.fps],width)){
@@ -6818,6 +6859,8 @@ export async function run(context) {
         return output.files.track.json;
       }
     });
+    if (input.follow.paged) result = await regionFollowPages.writeRegionFollowPages(result,
+      (index, bytes) => context.writeOutput('follow-pages/' + index + '.json', bytes), context.signal);
     return {files:{follow:{name:'follow.json',mediaType:'application/json',json:result}},metrics:{frames:input.follow.frameCount},diagnostics:{}};
   }
   if (request.task === 'regions.track') return regionTrack.runRegion(context);

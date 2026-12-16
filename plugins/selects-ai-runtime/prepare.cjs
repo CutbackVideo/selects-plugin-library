@@ -45,9 +45,20 @@ async function prepareNanoTrack() {
 
 async function main() {
   const task = argument('--task'), model = MODELS[task === 'faces.analyze' ? 'faces.detect' : task];
+  if (task === 'regions.precise') {
+    const { preparePrecise } = require('./lib/efficient-install.cjs');
+    const cache = path.resolve(argument('--cache'));
+    await preparePrecise(cache, { signal: controller.signal, emit });
+    await writeJson(path.resolve(argument('--output')), {});
+    return;
+  }
   if (task === 'regions.track' || task === 'regions.follow') {
+    const tools = { ffmpeg: await resolveRuntimeTool(argument('--ffmpeg')) };
     await prepareNanoTrack();
-    await writeJson(path.resolve(argument('--output')), { tools: { ffmpeg: await resolveRuntimeTool(argument('--ffmpeg')) } });
+    // Preparation does not receive the request body. Decide the mode in the
+    // actual job so face correction and fast mode never require a model download.
+    const trackerCache = path.resolve(argument('--cache'));
+    await writeJson(path.resolve(argument('--output')), { tools, trackerCache });
     return;
   }
   if (!model) throw new Error('Unsupported runtime task');

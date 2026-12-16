@@ -19,30 +19,33 @@ function grayImage(bytes, w, h, channels) {
     ),
   };
 }
-// Use symmetric samples so steady motion has no playback lag. Limit each
-// correction relative to the drawn mask, including at abrupt changes of direction.
-function stabilizeManualMask({ motion, rect, anchor }) {
-  const [left, top, right, bottom] = rect;
-  const width = right - left, height = bottom - top;
+// Smooth the center with symmetric samples so steady motion has no lag.
+// Keep the tracked width and height so the mask can follow changes in scale.
+function stabilizeManualMask({ motion, anchor }) {
   const raw = motion.bounds;
   const bounds = raw.slice();
-  function position(i, axis, size, smooth) {
+  function axisBounds(i, axis, smooth) {
+    const size = Math.min(1, raw[i + axis + 2] - raw[i + axis]);
     const center = (j) => (raw[j + axis] + raw[j + axis + 2]) / 2;
     const current = center(i);
-    const offset = smooth ? (center(i - 4) + center(i + 4) - 2 * current) / 4 : 0;
+    const offset = smooth
+      ? (center(i - 4) + center(i + 4) - 2 * current) / 4
+      : 0;
     const limit = size * 0.08;
-    return Math.max(0, Math.min(1 - size,
-      current - size / 2 + Math.max(-limit, Math.min(limit, offset))));
+    const start = Math.max(
+      0,
+      Math.min(1 - size, current - size / 2 + Math.max(-limit, Math.min(limit, offset))),
+    );
+    return [start, start + size];
   }
   for (let i = 0; i < raw.length; i += 4) {
     if (raw[i + 2] < 0 || motion.first + i / 4 === anchor) continue;
-    // Never use samples across a missing frame. The seed is a fixed endpoint
-    // for the independent forward and backward tracking runs.
+    // Never use neighboring samples across a missing frame.
     const smooth = i > 0 && i + 4 < raw.length &&
       raw[i - 2] >= 0 && raw[i + 6] >= 0;
-    const x = position(i, 0, width, smooth);
-    const y = position(i, 1, height, smooth);
-    bounds.splice(i, 4, x, y, x + width, y + height);
+    const [x0, x1] = axisBounds(i, 0, smooth);
+    const [y0, y1] = axisBounds(i, 1, smooth);
+    bounds.splice(i, 4, x0, y0, x1, y1);
   }
   motion.bounds = bounds;
 }
@@ -116,4 +119,4 @@ async function followRegion(input, { picture, track, signal }) {
   stabilizeManualMask(result);
   return { match: result, ...(captured && { reference: captured }) };
 }
-module.exports = { grayImage, followRegion };
+module.exports = { grayImage, followRegion, stabilizeManualMask };

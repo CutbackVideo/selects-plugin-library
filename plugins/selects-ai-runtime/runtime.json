@@ -56,8 +56,11 @@
       "portraitModel": "sface-2021dec-int8",
       "model": "yunet-2023mar"
     },
+    "regions.precise": {
+      "preparationOnly": true
+    },
     "regions.follow": {
-      "algorithm": "Desktop: NanoTrack V2; web: CSRT. Reference patch matching for cross-clip seeds.",
+      "algorithm": "Desktop: EfficientTAM Ti-512 + DAM in accurate mode, NanoTrack V2 in fast mode or for face corrections; web: CSRT. Reference patch matching for cross-clip seeds.",
       "output": "schemas/follow.schema.json"
     },
     "objects.detect": {

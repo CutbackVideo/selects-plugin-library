@@ -22,21 +22,25 @@ test("reacquires a textured target and rejects flat backgrounds", () => {
   );
 });
 
-test("manual mask keeps its drawn size before and after a tracking gap", async () => {
+test("manual mask preserves tracked size and the drawn anchor across a gap", async () => {
   const { followRegion } = require("../lib/follow-region.cjs");
   const rect = [0.25, 0.25, 0.75, 0.5];
   const { match } = await followRegion(
     { seed: { anchor: 2, rect }, frameCount: 5, fps: 24, matchWidth: 192 },
     {
       track: async ({ reverse }) => ({
-        offsets: [0, 0, 0, 0, 0, 0, 0, 0, reverse ? -0.25 : 0.25, 0, -0.25, -0.125],
+        offsets: [
+          0, 0, 0, 0,
+          0, 0, 0, 0,
+          ...(reverse ? [-0.25, 0, -0.25, -0.125] : [0.125, 0, 0.125, 0.125]),
+        ],
         lost: [], absent: [], uncertain: [1],
       }),
     },
   );
   assert.deepEqual(match.motion.bounds, [
-    0, 0.1875, 0.5, 0.4375, -1, -1, -1, -1,
-    ...rect, -1, -1, -1, -1, 0.375, 0.1875, 0.875, 0.4375,
+    0, 0.25, 0.25, 0.375, -1, -1, -1, -1,
+    ...rect, -1, -1, -1, -1, 0.375, 0.25, 1, 0.625,
   ]);
 });
 

@@ -4,6 +4,26 @@ The files in `schemas/` describe the internal worker wire format, independently 
 
 The preparation entrypoint receives `--output <config-json> --cache <host-owned-cache> --task <task> --ffmpeg <tool> --ffprobe <tool>`. It emits JSONL `progress` events with a step and optional completed/total counts, or `error` with a diagnostic message. Successful exit plus a bounded config JSON is required. The config contains private absolute dependency, model and tool paths; it is not exposed to the public SDK. It also names `timelines/` in the cache: a video job saves the source's frame timeline there, keyed by the file's path, size, modification time and ffprobe binary, and a later job on the same unchanged file reuses it instead of another full `ffprobe -show_frames` pass. A missing or malformed entry means a fresh probe; the folder holds at most 64 entries. `metrics.timelineCached` reports a reuse. The host copies it per job before applying provider options. IPC `stop`, SIGTERM and parent disconnect abort preparation. A partially downloaded archive or model is never published as a ready asset.
 
+## Manual object tracks on desktop
+
+The Object Tracker host can pass `input.follow.trackingMode` to `regions.follow`.
+The UI defaults to `accurate` (EfficientTAM Ti-512 with DAM). Explicit `fast`
+and requests without a mode use NanoTrack V2. This preserves face corrections
+and older callers. The host pins one runtime commit for both modes. The
+separate web implementation ignores this desktop hint.
+
+`regions.precise` is a preparation-only task. It takes no media and installs
+the preferred local engine and weights in the host-owned cache. If the cache
+is cold when an accurate request arrives, the worker prepares it before
+tracking. An accelerated pass that fails validation or inference restarts
+from the seed on ONNX CPU. Cancellation and decoding failures do not trigger
+a retry. A failed CPU pass fails the job.
+
+`result.json` includes `diagnostics.regionTracker` with the engine and
+verification status. For accurate matches, `diagnostics.efficientTAM` records
+the provider and timings for each completed pass. The existing `follow.json`
+motion format, including gaps and the anchor box, is unchanged.
+
 ## Requests
 
 Both tasks use `contractVersion: 1`, a task name and `input.source.path` (host-resolved absolute file path). `input.sourceRange` is a nonempty half-open interval `[startSeconds, endSeconds)` in source playback seconds, with the first displayed video frame defined as zero. No timeline-placement seconds or synthetic constant-frame-rate timestamps are used.
